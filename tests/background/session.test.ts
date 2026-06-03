@@ -1,0 +1,102 @@
+import {
+  addCapture,
+  clearCaptures,
+  generateComparison,
+  getCurrentState,
+  removeCapture,
+} from "../../src/background/session";
+import { readHistory } from "../../src/background/storage";
+import type { CompanyCapture } from "../../src/shared/types";
+import { activeCompanyWithMatchingPhone, activeCompanyWithTwoPhones, unrelatedCompany } from "../fixtures/companyData";
+
+beforeEach(async () => {
+  await chrome.storage.local.clear();
+});
+
+function capture(index: number): CompanyCapture {
+  return {
+    ...unrelatedCompany,
+    id: `company-${index}`,
+    companyName: `测试公司${index}有限公司`,
+    shortName: `公司${index}`,
+    phones: [`1380000${String(index).padStart(4, "0")}`],
+    email: `company${index}@example.cn`,
+    executives: [],
+  };
+}
+
+describe("background session", () => {
+  it("adds the first company", async () => {
+    const state = await addCapture(activeCompanyWithTwoPhones);
+
+    expect(state.captures).toEqual([activeCompanyWithTwoPhones]);
+  });
+
+  it("adds multiple companies", async () => {
+    await addCapture(activeCompanyWithTwoPhones);
+    const state = await addCapture(activeCompanyWithMatchingPhone);
+
+    expect(state.captures.map((item) => item.id)).toEqual([
+      activeCompanyWithTwoPhones.id,
+      activeCompanyWithMatchingPhone.id,
+    ]);
+  });
+
+  it("automatically generates the comparison after the second capture", async () => {
+    await addCapture(activeCompanyWithTwoPhones);
+    const state = await addCapture(activeCompanyWithMatchingPhone);
+
+    expect(state.latestResult?.evidence.some((item) => item.kind === "exactPhone")).toBe(true);
+    await expect(readHistory()).resolves.toHaveLength(1);
+  });
+
+  it("updates a duplicate company by id instead of appending", async () => {
+    await addCapture(activeCompanyWithTwoPhones);
+    const updated = { ...activeCompanyWithTwoPhones, status: "迁出", warnings: ["updated"] };
+    const state = await addCapture(updated);
+
+    expect(state.captures).toHaveLength(1);
+    expect(state.captures[0]).toMatchObject({ status: "迁出", warnings: ["updated"] });
+  });
+
+  it("removes and clears captures", async () => {
+    await addCapture(activeCompanyWithTwoPhones);
+    await addCapture(activeCompanyWithMatchingPhone);
+
+    expect((await removeCapture(activeCompanyWithTwoPhones.id)).captures).toHaveLength(1);
+    expect((await clearCaptures()).captures).toEqual([]);
+  });
+
+  it("generates a comparison and saves it to history", async () => {
+    await addCapture(activeCompanyWithTwoPhones);
+    await addCapture(activeCompanyWithMatchingPhone);
+
+    const { result, record } = await generateComparison();
+
+    expect(result.evidence.some((item) => item.kind === "exactPhone")).toBe(true);
+    expect(record.result.id).toBe(result.id);
+    await expect(readHistory()).resolves.toEqual([record]);
+  });
+
+  it("returns the current state with latest comparison and history", async () => {
+    await addCapture(activeCompanyWithTwoPhones);
+    await addCapture(activeCompanyWithMatchingPhone);
+    await generateComparison();
+
+    const state = await getCurrentState();
+
+    expect(state.captures).toHaveLength(2);
+    expect(state.latestResult?.evidence.length).toBeGreaterThan(0);
+    expect(state.history).toHaveLength(1);
+  });
+
+  it("adds a soft warning after more than 10 companies", async () => {
+    for (let index = 1; index <= 11; index += 1) {
+      await addCapture(capture(index));
+    }
+
+    const { result } = await generateComparison();
+
+    expect(result.warnings).toContain("已采集企业较多，建议分批比对以便复核");
+  });
+});

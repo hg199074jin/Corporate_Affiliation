@@ -11,6 +11,8 @@ export const activeCompanyWithTwoPhones: CompanyCapture = {
   address: "上海市浦东新区张江高科技园区科苑路88号3幢501室",
   phones: ["021-58961234", "13800138000"],
   email: "contact@yunhedata.cn",
+  emails: ["contact@yunhedata.cn"],
+  shareholders: [],
   executives: [
     { name: "陈明", role: "执行董事" },
     { name: "李娜", role: "监事" },
@@ -33,6 +35,8 @@ export const activeCompanyWithMatchingPhone: CompanyCapture = {
   address: "浙江省杭州市西湖区文三路478号华星时代广场B座1206室",
   phones: ["13800138000"],
   email: "service@yunhe-ai.com",
+  emails: ["service@yunhe-ai.com"],
+  shareholders: [],
   executives: [
     { name: "赵刚", role: "执行董事兼总经理" },
     { name: "陈明", role: "监事" },
@@ -59,6 +63,8 @@ export const cancelledCompanyWithCancellationDate: CompanyCapture = {
   address: "江苏省苏州市工业园区星湖街328号创意产业园9栋302室",
   phones: ["0512-66778899"],
   email: "finance@jinruitrade.cn",
+  emails: ["finance@jinruitrade.cn"],
+  shareholders: [],
   executives: [
     { name: "刘芳", role: "法定代表人" },
     { name: "周凯", role: "监事" },
@@ -80,6 +86,8 @@ export const unrelatedCompany: CompanyCapture = {
   address: "北京市朝阳区建国路93号院万达广场8号楼1601室",
   phones: ["010-65881234"],
   email: "info@lantingculture.cn",
+  emails: ["info@lantingculture.cn"],
+  shareholders: [],
   executives: [
     { name: "马晓芸", role: "执行董事" },
     { name: "孙浩", role: "监事" },

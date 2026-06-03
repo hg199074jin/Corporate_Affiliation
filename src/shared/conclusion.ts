@@ -1,0 +1,140 @@
+import type { CompanyCapture, ComparisonResult, EvidenceItem, RiskLevel } from "./types";
+
+export interface BuiltConclusion {
+  riskLevel: RiskLevel;
+  summary: string;
+  conclusion: string;
+  warnings: string[];
+}
+
+interface EvidenceFact {
+  key: string;
+  kind: EvidenceItem["kind"];
+  fieldLabel: string;
+  matchedValue: string;
+  description: string;
+  companyIds: Set<string>;
+}
+
+export function buildCopyConclusionText(result: ComparisonResult): string {
+  const scope = result.companies.map((company) => company.companyName).join("、");
+  const matchedFacts =
+    result.evidence.length > 0
+      ? result.evidence.map((item, index) => `${index + 1}. ${item.fieldLabel}：${item.description}`).join("\n")
+      : "未发现明显关联线索。";
+  const statusFacts =
+    result.statusAttentionHits.length > 0
+      ? result.statusAttentionHits.map((item) => item.description).join("；")
+      : "无。";
+
+  return [
+    `比对范围：${scope}`,
+    `风险结论：${result.summary}`,
+    `匹配事实：\n${matchedFacts}`,
+    `高关注状态：${statusFacts}`,
+    "建议进一步核查：请结合实际控制人、联系方式、办公地址、资金流水、合同签署、发票开具和货物流向，对关联关系及交易真实性执行进一步核查。",
+  ].join("\n");
+}
+
+export function buildComparisonConclusion(companies: CompanyCapture[], evidence: EvidenceItem[]): BuiltConclusion {
+  const strongHits = evidence.filter((item) => item.strength === "strong");
+  const suspiciousHits = evidence.filter((item) => item.strength === "suspicious");
+  const statusAttentionHits = evidence.filter((item) => item.strength === "statusAttention");
+  const riskLevel = decideRiskLevel(strongHits.length, suspiciousHits.length, statusAttentionHits.length);
+  const scope = companies.map((company) => company.shortName || company.companyName).join("、") || "当前企业";
+  const warnings = companies.flatMap((company) => company.warnings);
+
+  if (riskLevel === "none") {
+    return {
+      riskLevel,
+      summary: "未发现明显关联",
+      conclusion: `本次比对范围为${scope}。基于已采集字段，未发现明显关联线索。建议结合业务合同、资金流水、发票流向进一步核查。`,
+      warnings,
+    };
+  }
+
+  const matchedFacts = buildEvidenceFactSentences(evidence, companies).slice(0, 5).join("；");
+  const riskLabel = riskLevel === "high" ? "高风险" : riskLevel === "medium" ? "中风险" : "低风险/待核实";
+
+  return {
+    riskLevel,
+    summary: `${riskLabel}，发现${strongHits.length}项强关联、${suspiciousHits.length}项疑似关联、${statusAttentionHits.length}项高关注状态。`,
+    conclusion: `本次比对范围为${scope}。${riskLabel}：${matchedFacts}。建议进一步核查相关企业的实际控制人、联系方式、办公地址、资金往来和交易真实性。`,
+    warnings,
+  };
+}
+
+function buildEvidenceFactSentences(evidence: EvidenceItem[], companies: CompanyCapture[]): string[] {
+  const facts = new Map<string, EvidenceFact>();
+
+  for (const item of evidence) {
+    const key = `${item.kind}:${item.matchedValue}`;
+    const existing = facts.get(key);
+    if (existing) {
+      for (const companyId of item.companyIds) {
+        existing.companyIds.add(companyId);
+      }
+      continue;
+    }
+
+    facts.set(key, {
+      key,
+      kind: item.kind,
+      fieldLabel: item.fieldLabel,
+      matchedValue: item.matchedValue,
+      description: item.description,
+      companyIds: new Set(item.companyIds),
+    });
+  }
+
+  return Array.from(facts.values()).map((fact) => formatEvidenceFact(fact, companies));
+}
+
+function formatEvidenceFact(fact: EvidenceFact, companies: CompanyCapture[]): string {
+  const names = companies
+    .filter((company) => fact.companyIds.has(company.id))
+    .map((company) => company.shortName || company.companyName)
+    .filter(Boolean)
+    .join("、");
+  const scope = names || "相关企业";
+  const value = fact.matchedValue ? `（${fact.matchedValue}）` : "";
+
+  switch (fact.kind) {
+    case "legalRepresentative":
+      return `${fact.fieldLabel}：${scope}一致${value}`;
+    case "exactPhone":
+      return `${fact.fieldLabel}：${scope}存在完全一致的联系电话${value}`;
+    case "exactEmail":
+      return `${fact.fieldLabel}：${scope}邮箱完全一致${value}`;
+    case "samePersonName":
+      return `${fact.fieldLabel}：${fact.description}`;
+    case "phoneTail":
+      return `${fact.fieldLabel}：${scope}联系电话尾号一致${value}`;
+    case "addressSimilarity":
+      return `${fact.fieldLabel}：${scope}注册地址存在相同关键片段${value}`;
+    case "statusAttention":
+      return `${fact.fieldLabel}：${fact.description}`;
+    case "abnormalDate":
+      return `${fact.fieldLabel}：${scope}存在经营异常日期${value}`;
+    case "emailDomain":
+      return `${fact.fieldLabel}：${scope}${fact.description}`;
+    default:
+      return `${fact.fieldLabel}：${scope}${fact.description}`;
+  }
+}
+
+function decideRiskLevel(strongCount: number, suspiciousCount: number, statusAttentionCount: number): RiskLevel {
+  if (strongCount >= 2 || (strongCount >= 1 && statusAttentionCount >= 1)) {
+    return "high";
+  }
+
+  if (strongCount === 1 || suspiciousCount >= 2) {
+    return "medium";
+  }
+
+  if (suspiciousCount === 1 || statusAttentionCount >= 1) {
+    return "low";
+  }
+
+  return "none";
+}

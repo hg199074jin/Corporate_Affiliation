@@ -10,6 +10,8 @@ export interface CompanyCapture {
   address: string | null;
   phones: string[];
   email: string | null;
+  emails: string[];
+  shareholders: string[];
   executives: Array<{ name: string; role: string | null }>;
   sourceUrl: string;
   capturedAt: number;
@@ -50,6 +52,8 @@ export interface EvidenceItem {
   companyNames: string[];
   fieldLabel: string;
   matchedValue: string;
+  originalValues: string[];
+  normalizedValues: string[];
   description: string;
   details?: string;
 }
@@ -100,6 +104,13 @@ export interface CaptureCurrentPageRequest {
 }
 
 export type CaptureCurrentPageResult = MessageResponse<"capture.currentPage.result", CompanyCapture>;
+
+export interface CaptureUpdateRequest {
+  type: "capture.update";
+  capture: CompanyCapture;
+}
+
+export type CaptureUpdateResult = MessageResponse<"capture.update.result", { captures: CompanyCapture[] }>;
 
 export interface CapturesListMessage {
   type: "captures.list";
@@ -159,6 +170,8 @@ export type ExportExcelResult = MessageResponse<"export.excel.result", { filenam
 export type ExtensionMessage =
   | CaptureCurrentPageRequest
   | CaptureCurrentPageResult
+  | CaptureUpdateRequest
+  | CaptureUpdateResult
   | CapturesListMessage
   | CapturesListResult
   | CapturesClearMessage
@@ -176,6 +189,7 @@ export type ExtensionMessage =
 
 export type ExtensionRequest =
   | CaptureCurrentPageRequest
+  | CaptureUpdateRequest
   | CapturesListMessage
   | CapturesClearMessage
   | ComparisonGenerateMessage
@@ -186,6 +200,7 @@ export type ExtensionRequest =
 
 export type ExtensionResult =
   | CaptureCurrentPageResult
+  | CaptureUpdateResult
   | CapturesListResult
   | CapturesClearResult
   | ComparisonGenerateResult

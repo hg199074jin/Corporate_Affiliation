@@ -1,0 +1,122 @@
+import { buildComparisonConclusion } from "../../src/shared/conclusion";
+import { compareCompanies } from "../../src/shared/comparator";
+import type { CompanyCapture, EvidenceItem, EvidenceKind, EvidenceStrength, RiskLevel } from "../../src/shared/types";
+import { activeCompanyWithTwoPhones, cancelledCompanyWithCancellationDate, unrelatedCompany } from "../fixtures/companyData";
+
+function evidence(
+  kind: EvidenceKind,
+  strength: EvidenceStrength,
+  riskLevel: RiskLevel = strength === "strong" || strength === "statusAttention" ? "high" : "low",
+): EvidenceItem {
+  return {
+    id: `${kind}-${strength}`,
+    kind,
+    strength,
+    riskLevel,
+    companyIds: ["a", "b"],
+    companyNames: ["A", "B"],
+    fieldLabel: kind,
+    matchedValue: "matched",
+    originalValues: ["matched", "matched"],
+    normalizedValues: ["matched"],
+    description: "Matched test evidence",
+  };
+}
+
+function conclusion(items: EvidenceItem[], companies: CompanyCapture[] = [activeCompanyWithTwoPhones, unrelatedCompany]) {
+  return buildComparisonConclusion(companies, items);
+}
+
+function capturedCompany(overrides: Partial<CompanyCapture>): CompanyCapture {
+  const id = overrides.id ?? unrelatedCompany.id;
+  const email = overrides.email ?? `${id}@example.cn`;
+  const phoneSuffix = [...id]
+    .reduce((total, char) => total + char.charCodeAt(0), 0)
+    .toString()
+    .padStart(4, "0")
+    .slice(-4);
+  return {
+    ...unrelatedCompany,
+    id,
+    companyName: overrides.companyName ?? unrelatedCompany.companyName,
+    shortName: overrides.shortName ?? unrelatedCompany.shortName,
+    legalRepresentative: overrides.legalRepresentative ?? unrelatedCompany.legalRepresentative,
+    address: overrides.address ?? `${id}测试地址`,
+    phones: [...(overrides.phones ?? [`1380000${phoneSuffix}`])],
+    email,
+    emails: [...(overrides.emails ?? [email])],
+    shareholders: [...(overrides.shareholders ?? [])],
+    executives: [...(overrides.executives ?? [])],
+  };
+}
+
+describe("buildComparisonConclusion", () => {
+  it("marks multiple strong hits as high risk", () => {
+    expect(
+      conclusion([evidence("exactPhone", "strong"), evidence("samePersonName", "strong")]).riskLevel,
+    ).toBe("high");
+  });
+
+  it("marks one strong hit plus high-attention status as high risk", () => {
+    expect(
+      conclusion([evidence("exactPhone", "strong"), evidence("statusAttention", "statusAttention")]).riskLevel,
+    ).toBe("high");
+  });
+
+  it("marks one strong hit as medium risk", () => {
+    expect(conclusion([evidence("exactPhone", "strong")]).riskLevel).toBe("medium");
+  });
+
+  it("marks multiple suspicious hits as medium risk", () => {
+    expect(
+      conclusion([evidence("phoneTail", "suspicious"), evidence("emailDomain", "suspicious")]).riskLevel,
+    ).toBe("medium");
+  });
+
+  it("marks one suspicious hit as low risk", () => {
+    expect(conclusion([evidence("phoneTail", "suspicious")]).riskLevel).toBe("low");
+  });
+
+  it("marks no hits as no obvious affiliation", () => {
+    const result = conclusion([]);
+
+    expect(result.riskLevel).toBe("none");
+    expect(result.conclusion).toContain("未发现明显关联");
+  });
+
+  it("includes follow-up audit checks in the conclusion text", () => {
+    const result = conclusion([evidence("exactPhone", "strong")]);
+
+    expect(result.conclusion).toContain("建议");
+    expect(result.conclusion).toContain("进一步核查");
+  });
+
+  it("deduplicates repeated legal representative facts and lists short company names", () => {
+    const result = compareCompanies([
+      capturedCompany({ id: "a", companyName: "河南木虫公寓管理有限公司", shortName: "木虫", legalRepresentative: "李剑波" }),
+      capturedCompany({ id: "b", companyName: "河南省维莱康商贸有限公司", shortName: "维莱康", legalRepresentative: "李剑波" }),
+      capturedCompany({ id: "c", companyName: "河南省豪佳商贸有限公司", shortName: "豪佳", legalRepresentative: "李剑波" }),
+    ]);
+
+    expect(result.conclusion.match(/法定代表人/g)).toHaveLength(1);
+    expect(result.conclusion).toContain("木虫、维莱康、豪佳");
+    expect(result.conclusion).toContain("李剑波");
+  });
+
+  it("lists short company names in phone match facts", () => {
+    const result = compareCompanies([
+      capturedCompany({ id: "a", companyName: "河南木虫公寓管理有限公司", shortName: "木虫", phones: ["13353787886"] }),
+      capturedCompany({ id: "b", companyName: "开封邦健医疗设备有限公司", shortName: "邦健医疗", phones: ["13353787886"] }),
+    ]);
+
+    expect(result.conclusion).toContain("联系电话：木虫、邦健医疗");
+    expect(result.conclusion).toContain("13353787886");
+  });
+
+  it("includes cancellation date in status attention facts", () => {
+    const result = compareCompanies([cancelledCompanyWithCancellationDate, unrelatedCompany]);
+
+    expect(result.conclusion).toContain("企业状态：锦瑞贸易已于2024年03月15日注销");
+    expect(result.conclusion).not.toContain("锦瑞贸易存在注销状态");
+  });
+});

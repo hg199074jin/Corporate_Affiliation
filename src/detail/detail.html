@@ -8,8 +8,91 @@
   </head>
   <body>
     <main class="detail-shell">
-      <h1>企业关联明细</h1>
-      <p id="detail-status">明细页已准备就绪。</p>
+      <header class="detail-header">
+        <div>
+          <h1>企业关联明细</h1>
+          <p id="detail-status" class="status">正在读取比对记录</p>
+        </div>
+        <div class="header-actions">
+          <button id="back-button" class="button" type="button" title="关闭当前明细页">返回</button>
+          <button id="copy-button" class="button" type="button" disabled>复制结论</button>
+          <button id="export-button" class="button button-primary" type="button" disabled>导出 Excel</button>
+        </div>
+      </header>
+
+      <section id="empty-state" class="empty-state hidden">
+        <h2>记录不存在或已被清理</h2>
+        <p>该比对记录可能已超出 20 条保留上限被自动清理。请在侧边栏重新采集后生成结果。</p>
+      </section>
+
+      <section id="record-view" class="record-view hidden">
+        <article class="summary-card">
+          <div class="summary-head">
+            <div>
+              <h2 id="record-title" class="record-title"></h2>
+              <p class="meta">
+                <span id="record-time"></span>
+                <span class="dot">·</span>
+                <span id="record-count"></span>
+              </p>
+            </div>
+            <span id="risk-badge" class="risk-badge">未生成</span>
+          </div>
+          <p id="summary-text" class="summary-text"></p>
+          <p id="conclusion-text" class="conclusion-text"></p>
+          <div id="warnings" class="warning-row"></div>
+        </article>
+
+        <section class="section-block">
+          <h2>涉及企业</h2>
+          <div id="company-list" class="company-list"></div>
+        </section>
+
+        <section class="section-block">
+          <h2>完整证据明细</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>字段</th>
+                  <th>涉及企业</th>
+                  <th>命中内容</th>
+                  <th>判断</th>
+                  <th>风险等级</th>
+                  <th>说明</th>
+                </tr>
+              </thead>
+              <tbody id="evidence-table">
+                <tr><td colspan="6" class="empty-cell">暂无证据</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>原始采集数据</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>企业名称</th>
+                  <th>登记状态</th>
+                  <th>法定代表人</th>
+                  <th>联系电话</th>
+                  <th>邮箱</th>
+                  <th>股东名称</th>
+                  <th>主要人员</th>
+                  <th>来源 URL</th>
+                  <th>采集时间</th>
+                </tr>
+              </thead>
+              <tbody id="raw-table">
+                <tr><td colspan="9" class="empty-cell">暂无数据</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>
     </main>
   </body>
 </html>

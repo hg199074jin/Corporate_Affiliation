@@ -8,9 +8,123 @@
   </head>
   <body>
     <main class="panel-shell">
-      <h1>企业关联比对</h1>
-      <p id="sidepanel-status">侧边栏已准备就绪。</p>
-      <button id="open-detail" type="button">打开明细页</button>
+      <header class="panel-header">
+        <div>
+          <h1>企业关联比对</h1>
+          <p id="status-text" class="status-text">正在读取采集记录</p>
+        </div>
+        <span id="risk-badge" class="risk-badge risk-none">未生成</span>
+      </header>
+
+      <section class="toolbar" aria-label="采集操作">
+        <button id="capture-current" class="button button-primary" type="button">采集当前企业</button>
+        <button id="generate-comparison" class="button" type="button">生成结果</button>
+        <button id="clear-captures" class="icon-button danger" type="button" title="清空采集列表" aria-label="清空采集列表">清空</button>
+      </section>
+
+      <section id="limit-notice" class="notice hidden"></section>
+
+      <section class="section-block">
+        <div class="section-heading">
+          <h2>已采集企业</h2>
+          <span id="capture-count" class="muted">0 家</span>
+        </div>
+        <div id="capture-list" class="capture-list"></div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-heading">
+          <h2>结果摘要</h2>
+          <span id="result-time" class="muted">暂无</span>
+        </div>
+        <article id="result-summary" class="result-summary empty">采集至少两家企业后生成比对结果。</article>
+      </section>
+
+      <section class="section-block">
+        <div class="section-heading">
+          <h2>关键证据</h2>
+          <span id="evidence-count" class="muted">0 条</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>字段</th>
+                <th>涉及企业</th>
+                <th>命中内容</th>
+                <th>判断</th>
+              </tr>
+            </thead>
+            <tbody id="evidence-table">
+              <tr><td colspan="4" class="empty-cell">暂无证据</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-heading">
+          <h2>历史记录</h2>
+          <span class="muted">最近 20 条</span>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </section>
+
+      <footer class="footer-actions">
+        <button id="open-detail" class="button" type="button">打开明细页</button>
+        <button id="copy-conclusion" class="button" type="button">复制结论</button>
+        <button id="export-excel" class="button button-primary" type="button">导出 Excel</button>
+      </footer>
     </main>
+
+    <dialog id="edit-dialog" class="edit-dialog">
+      <form method="dialog" id="edit-form">
+        <header class="dialog-header">
+          <h2>校正采集字段</h2>
+          <button class="icon-button" value="cancel" type="submit" aria-label="关闭">关闭</button>
+        </header>
+        <input id="edit-company-id" type="hidden" />
+        <label>
+          企业名称
+          <input id="edit-company-name" type="text" />
+        </label>
+        <label>
+          状态
+          <input id="edit-status" type="text" />
+        </label>
+        <label>
+          状态日期
+          <input id="edit-status-date" type="date" />
+        </label>
+        <label>
+          法定代表人
+          <input id="edit-legal-representative" type="text" />
+        </label>
+        <label>
+          地址
+          <textarea id="edit-address" rows="3"></textarea>
+        </label>
+        <label>
+          电话列表
+          <input id="edit-phones" type="text" placeholder="多个号码用顿号或逗号分隔" />
+        </label>
+        <label>
+          邮箱
+          <input id="edit-email" type="text" placeholder="多个邮箱用顿号或逗号分隔" />
+        </label>
+        <label>
+          股东名称
+          <input id="edit-shareholders" type="text" placeholder="多个股东用顿号或逗号分隔" />
+        </label>
+        <label>
+          高级职员
+          <input id="edit-executives" type="text" placeholder="例如：李剑波（执行董事兼总经理）、刘亚超（监事）" />
+        </label>
+        <div class="dialog-actions">
+          <button class="button" value="cancel" type="submit">取消</button>
+          <button id="save-edit" class="button button-primary" value="default" type="button">保存校正</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

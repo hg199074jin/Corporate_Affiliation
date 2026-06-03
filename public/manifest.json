@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "企业关联比对",
+  "description": "用于风险鸟页面的企业关联比对辅助工具。",
+  "version": "0.1.0",
+  "permissions": ["storage", "sidePanel", "tabs", "activeTab"],
+  "host_permissions": ["https://www.riskbird.com/*"],
+  "background": {
+    "service_worker": "assets/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.riskbird.com/*"],
+      "js": ["assets/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "src/sidepanel/sidepanel.html"
+  },
+  "action": {
+    "default_title": "企业关联比对"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["src/detail/detail.html", "assets/detail.js", "assets/detail.css"],
+      "matches": ["https://www.riskbird.com/*"]
+    }
+  ]
+}

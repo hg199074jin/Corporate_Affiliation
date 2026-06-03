@@ -1,0 +1,45 @@
+:root {
+  color: #1f2937;
+  background: #f8fafc;
+  font-family:
+    "Microsoft YaHei",
+    "PingFang SC",
+    system-ui,
+    sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+.panel-shell {
+  box-sizing: border-box;
+  min-width: 320px;
+  min-height: 100vh;
+  padding: 20px;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+p {
+  margin: 0 0 16px;
+  color: #475569;
+}
+
+button {
+  border: 1px solid #155e75;
+  border-radius: 6px;
+  background: #0e7490;
+  color: #ffffff;
+  cursor: pointer;
+  font: inherit;
+  padding: 8px 12px;
+}
+
+button:hover {
+  background: #155e75;
+}

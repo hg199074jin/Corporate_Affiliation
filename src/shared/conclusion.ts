@@ -1,3 +1,4 @@
+import { RISK_LABELS } from "./labels";
 import type { CompanyCapture, ComparisonResult, EvidenceItem, RiskLevel } from "./types";
 
 export interface BuiltConclusion {
@@ -22,10 +23,8 @@ export function buildCopyConclusionText(result: ComparisonResult): string {
     result.evidence.length > 0
       ? result.evidence.map((item, index) => `${index + 1}. ${item.fieldLabel}：${item.description}`).join("\n")
       : "未发现明显关联线索。";
-  const statusFacts =
-    result.statusAttentionHits.length > 0
-      ? result.statusAttentionHits.map((item) => item.description).join("；")
-      : "无。";
+  const statusAttentionHits = result.evidence.filter((item) => item.strength === "statusAttention");
+  const statusFacts = statusAttentionHits.length > 0 ? statusAttentionHits.map((item) => item.description).join("；") : "无。";
 
   return [
     `比对范围：${scope}`,
@@ -54,7 +53,7 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
   }
 
   const matchedFacts = buildEvidenceFactSentences(evidence, companies).slice(0, 5).join("；");
-  const riskLabel = riskLevel === "high" ? "高风险" : riskLevel === "medium" ? "中风险" : "低风险/待核实";
+  const riskLabel = RISK_LABELS[riskLevel];
 
   return {
     riskLevel,
@@ -114,8 +113,6 @@ function formatEvidenceFact(fact: EvidenceFact, companies: CompanyCapture[]): st
       return `${fact.fieldLabel}：${scope}注册地址存在相同关键片段${value}`;
     case "statusAttention":
       return `${fact.fieldLabel}：${fact.description}`;
-    case "abnormalDate":
-      return `${fact.fieldLabel}：${scope}存在经营异常日期${value}`;
     case "emailDomain":
       return `${fact.fieldLabel}：${scope}${fact.description}`;
     default:

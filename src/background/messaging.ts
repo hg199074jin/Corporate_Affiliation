@@ -1,7 +1,6 @@
-import * as XLSX from "xlsx";
 import { addCapture, clearCaptures, generateComparison, getCurrentState, openDetail } from "./session";
 import { readHistory } from "./storage";
-import { buildComparisonWorkbook } from "../shared/excel";
+import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
 import type { CaptureCurrentPageResult, ExtensionRequest, ExtensionResult } from "../shared/types";
 
 export async function handleExtensionMessage(message: ExtensionRequest): Promise<ExtensionResult | CaptureCurrentPageResult> {
@@ -55,6 +54,10 @@ export async function handleExtensionMessage(message: ExtensionRequest): Promise
         return { type: "export.excel.result", ok: false, error: "未找到可导出的比对记录" };
       }
 
+      const [{ buildComparisonWorkbook }, XLSX] = await Promise.all([
+        import("../shared/excel"),
+        import("xlsx"),
+      ]);
       const workbook = buildComparisonWorkbook(record.result);
       const base64 = XLSX.write(workbook, { bookType: "xlsx", type: "base64" }) as string;
       return {
@@ -126,19 +129,6 @@ async function captureCurrentTab(): Promise<CaptureCurrentPageResult> {
 
 async function sendCaptureRequestToTab(tabId: number): Promise<CaptureCurrentPageResult> {
   return (await chrome.tabs.sendMessage(tabId, { type: "capture.currentPage.request" })) as CaptureCurrentPageResult;
-}
-
-function isRiskbirdCompanyDetailUrl(url: string | undefined): boolean {
-  if (!url) {
-    return false;
-  }
-
-  try {
-    const parsedUrl = new URL(url);
-    return parsedUrl.hostname === "www.riskbird.com" && parsedUrl.pathname.includes("/ent/");
-  } catch {
-    return false;
-  }
 }
 
 function isMissingContentScriptError(error: unknown): boolean {

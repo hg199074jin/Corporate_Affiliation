@@ -3,8 +3,6 @@ export interface CompanyCapture {
   companyName: string;
   shortName: string;
   status: string | null;
-  /** Operation-abnormal status date only; other status concern dates live in statusAttention.date. */
-  abnormalDate: string | null;
   statusAttention: StatusAttention | null;
   legalRepresentative: string | null;
   address: string | null;
@@ -40,8 +38,7 @@ export type EvidenceKind =
   | "phoneTail"
   | "emailDomain"
   | "addressSimilarity"
-  | "statusAttention"
-  | "abnormalDate";
+  | "statusAttention";
 
 export interface EvidenceItem {
   id: string;
@@ -66,9 +63,6 @@ export interface ComparisonResult {
   riskLevel: RiskLevel;
   conclusion: string;
   summary: string;
-  strongHits: EvidenceItem[];
-  suspiciousHits: EvidenceItem[];
-  statusAttentionHits: EvidenceItem[];
   evidence: EvidenceItem[];
   warnings: string[];
 }

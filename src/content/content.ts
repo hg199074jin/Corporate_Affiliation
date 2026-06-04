@@ -1,3 +1,4 @@
+import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
 import { expandRiskbirdPhoneMenus, extractRiskbirdCompany, prepareRiskbirdDynamicSections } from "./riskbirdExtractor";
 
 const markerId = "corporate-affiliation-extension-content";
@@ -11,12 +12,7 @@ if (!document.getElementById(markerId)) {
 }
 
 export function isRiskbirdCompanyDetailPage(url = window.location.href): boolean {
-  try {
-    const parsedUrl = new URL(url);
-    return parsedUrl.hostname === "www.riskbird.com" && parsedUrl.pathname.includes("/ent/");
-  } catch {
-    return false;
-  }
+  return isRiskbirdCompanyDetailUrl(url);
 }
 
 if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {

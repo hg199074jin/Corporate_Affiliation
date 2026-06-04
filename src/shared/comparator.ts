@@ -1,12 +1,6 @@
 import { buildComparisonConclusion } from "./conclusion";
-import {
-  getPhoneTail,
-  normalizeAddressTokens,
-  normalizeEmail,
-  normalizePersonName,
-  normalizePhoneList,
-} from "./normalize";
-import type { CompanyCapture, ComparisonResult, EvidenceItem, EvidenceKind, EvidenceStrength, RiskLevel } from "./types";
+import { getPhoneTail, normalizeAddressTokens, normalizeEmail, normalizePersonName, normalizePhoneList } from "./normalize";
+import type { CompanyCapture, ComparisonResult, EvidenceItem, EvidenceKind, RiskLevel } from "./types";
 
 interface ComparablePerson {
   normalized: string;
@@ -15,12 +9,23 @@ interface ComparablePerson {
   fromAssociatedPerson: boolean;
 }
 
+interface PreparedCompany {
+  company: CompanyCapture;
+  legalNormalized: string;
+  phones: string[];
+  phoneTails: string[];
+  originalEmails: string[];
+  normalizedEmails: string[];
+  people: ComparablePerson[];
+  addressTokens: string[];
+}
+
 export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.now()): ComparisonResult {
   const evidence: EvidenceItem[] = [];
+  const prepared = new Map(companies.map((company) => [company.id, prepareCompany(company)]));
 
   for (const company of companies) {
     if (company.statusAttention) {
-      const description = formatStatusAttentionDescription(company);
       evidence.push(
         makeEvidence({
           kind: "statusAttention",
@@ -31,21 +36,7 @@ export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.
           matchedValue: company.statusAttention.label,
           originalValues: [company.statusAttention.rawText],
           normalizedValues: [company.statusAttention.kind],
-          description,
-        }),
-      );
-    } else if (company.abnormalDate) {
-      evidence.push(
-        makeEvidence({
-          kind: "abnormalDate",
-          strength: "statusAttention",
-          riskLevel: "high",
-          companies: [company],
-          fieldLabel: "经营异常",
-          matchedValue: company.abnormalDate,
-          originalValues: [company.abnormalDate],
-          normalizedValues: [company.abnormalDate],
-          description: `${company.companyName}存在经营异常日期：${company.abnormalDate}`,
+          description: formatStatusAttentionDescription(company),
         }),
       );
     }
@@ -53,7 +44,12 @@ export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.
 
   for (let firstIndex = 0; firstIndex < companies.length; firstIndex += 1) {
     for (let secondIndex = firstIndex + 1; secondIndex < companies.length; secondIndex += 1) {
-      evidence.push(...comparePair(companies[firstIndex], companies[secondIndex]));
+      const firstPrepared = prepared.get(companies[firstIndex].id);
+      const secondPrepared = prepared.get(companies[secondIndex].id);
+      if (!firstPrepared || !secondPrepared) {
+        continue;
+      }
+      evidence.push(...comparePair(firstPrepared, secondPrepared));
     }
   }
 
@@ -67,11 +63,27 @@ export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.
     riskLevel: builtConclusion.riskLevel,
     conclusion: builtConclusion.conclusion,
     summary: builtConclusion.summary,
-    strongHits: evidence.filter((item) => item.strength === "strong"),
-    suspiciousHits: evidence.filter((item) => item.strength === "suspicious"),
-    statusAttentionHits: evidence.filter((item) => item.strength === "statusAttention"),
     evidence,
     warnings: builtConclusion.warnings,
+  };
+}
+
+function prepareCompany(company: CompanyCapture): PreparedCompany {
+  const phones = normalizePhoneList(company.phones);
+  const phoneTails = phones.map((phone) => getPhoneTail(phone));
+  const originalEmails = collectOriginalEmails(company);
+  const normalizedEmails = Array.from(new Set(originalEmails.map(normalizeEmail).filter(Boolean)));
+  const people = collectPeople(company);
+  const addressTokens = normalizeAddressTokens(company.address);
+  return {
+    company,
+    legalNormalized: normalizePersonName(company.legalRepresentative),
+    phones,
+    phoneTails,
+    originalEmails,
+    normalizedEmails,
+    people,
+    addressTokens,
   };
 }
 
@@ -103,71 +115,83 @@ function formatChineseDate(value: string): string {
   return `${year}年${month.padStart(2, "0")}月${day.padStart(2, "0")}日`;
 }
 
-function comparePair(first: CompanyCapture, second: CompanyCapture): EvidenceItem[] {
+function comparePair(first: PreparedCompany, second: PreparedCompany): EvidenceItem[] {
   const evidence: EvidenceItem[] = [];
-  const firstLegal = normalizePersonName(first.legalRepresentative);
-  const secondLegal = normalizePersonName(second.legalRepresentative);
+  const firstLegal = first.legalNormalized;
+  const secondLegal = second.legalNormalized;
+  const legalMatches = firstLegal && firstLegal === secondLegal;
 
-  if (firstLegal && firstLegal === secondLegal) {
+  if (legalMatches) {
     evidence.push(
-      makePairEvidence("legalRepresentative", "strong", "high", [first, second], "法定代表人", first.legalRepresentative ?? "", [
-        first.legalRepresentative ?? "",
-        second.legalRepresentative ?? "",
-      ], [firstLegal], "两家企业法定代表人一致"),
+      makeEvidence({
+        kind: "legalRepresentative",
+        strength: "strong",
+        riskLevel: "high",
+        companies: [first.company, second.company],
+        fieldLabel: "法定代表人",
+        matchedValue: first.company.legalRepresentative ?? "",
+        originalValues: [first.company.legalRepresentative ?? "", second.company.legalRepresentative ?? ""],
+        normalizedValues: [firstLegal],
+        description: "两家企业法定代表人一致",
+      }),
     );
   }
 
   evidence.push(...comparePhones(first, second));
   evidence.push(...compareEmails(first, second));
-  evidence.push(...comparePeople(first, second, firstLegal === secondLegal ? firstLegal : ""));
+  evidence.push(...comparePeople(first, second, legalMatches ? firstLegal : ""));
   evidence.push(...compareAddresses(first, second));
 
   return evidence;
 }
 
-function comparePhones(first: CompanyCapture, second: CompanyCapture): EvidenceItem[] {
+function comparePhones(first: PreparedCompany, second: PreparedCompany): EvidenceItem[] {
   const evidence: EvidenceItem[] = [];
-  const firstPhones = normalizePhoneList(first.phones);
-  const secondPhones = normalizePhoneList(second.phones);
-  const exactMatches = firstPhones.filter((phone) => secondPhones.includes(phone));
+  const exactMatches = first.phones.filter((phone) => second.phones.includes(phone));
 
   for (const phone of exactMatches) {
     evidence.push(
-      makePairEvidence(
-        "exactPhone",
-        "strong",
-        "high",
-        [first, second],
-        "联系电话",
-        phone,
-        [first.phones.join("、"), second.phones.join("、")],
-        [phone],
-        "两家企业存在完全一致的联系电话",
-      ),
+      makeEvidence({
+        kind: "exactPhone",
+        strength: "strong",
+        riskLevel: "high",
+        companies: [first.company, second.company],
+        fieldLabel: "联系电话",
+        matchedValue: phone,
+        originalValues: [first.company.phones.join("、"), second.company.phones.join("、")],
+        normalizedValues: [phone],
+        description: "两家企业存在完全一致的联系电话",
+      }),
     );
   }
 
   const seenTails = new Set<string>();
-  for (const firstPhone of firstPhones) {
-    for (const secondPhone of secondPhones) {
-      const tail = getPhoneTail(firstPhone);
-      if (firstPhone === secondPhone || !tail || tail !== getPhoneTail(secondPhone) || seenTails.has(tail)) {
+  for (let i = 0; i < first.phones.length; i += 1) {
+    const firstPhone = first.phones[i];
+    const firstTail = first.phoneTails[i];
+    if (!firstTail) {
+      continue;
+    }
+    for (let j = 0; j < second.phones.length; j += 1) {
+      const secondPhone = second.phones[j];
+      const secondTail = second.phoneTails[j];
+      if (firstPhone === secondPhone || secondTail !== firstTail || seenTails.has(firstTail)) {
         continue;
       }
 
-      seenTails.add(tail);
+      seenTails.add(firstTail);
       evidence.push(
-        makePairEvidence(
-          "phoneTail",
-          "suspicious",
-          "low",
-          [first, second],
-          "电话尾号",
-          tail,
-          [firstPhone, secondPhone],
-          [tail],
-          "两家企业联系电话尾号一致，需要结合完整号码核实",
-        ),
+        makeEvidence({
+          kind: "phoneTail",
+          strength: "suspicious",
+          riskLevel: "low",
+          companies: [first.company, second.company],
+          fieldLabel: "电话尾号",
+          matchedValue: firstTail,
+          originalValues: [firstPhone, secondPhone],
+          normalizedValues: [firstTail],
+          description: "两家企业联系电话尾号一致，需要结合完整号码核实",
+        }),
       );
     }
   }
@@ -175,39 +199,35 @@ function comparePhones(first: CompanyCapture, second: CompanyCapture): EvidenceI
   return evidence;
 }
 
-function compareEmails(first: CompanyCapture, second: CompanyCapture): EvidenceItem[] {
+function compareEmails(first: PreparedCompany, second: PreparedCompany): EvidenceItem[] {
   const evidence: EvidenceItem[] = [];
-  const firstEmails = collectEmails(first);
-  const secondEmails = collectEmails(second);
-  const exactMatches = firstEmails.filter((email) => secondEmails.includes(email));
+  const exactMatches = first.normalizedEmails.filter((email) => second.normalizedEmails.includes(email));
 
   for (const email of exactMatches) {
     evidence.push(
-      makePairEvidence(
-        "exactEmail",
-        "strong",
-        "high",
-        [first, second],
-        "电子邮箱",
-        email,
-        [collectOriginalEmails(first).join("、"), collectOriginalEmails(second).join("、")],
-        [email],
-        "两家企业邮箱完全一致",
-      ),
+      makeEvidence({
+        kind: "exactEmail",
+        strength: "strong",
+        riskLevel: "high",
+        companies: [first.company, second.company],
+        fieldLabel: "电子邮箱",
+        matchedValue: email,
+        originalValues: [first.originalEmails.join("、"), second.originalEmails.join("、")],
+        normalizedValues: [email],
+        description: "两家企业邮箱完全一致",
+      }),
     );
   }
 
   return evidence;
 }
 
-function comparePeople(first: CompanyCapture, second: CompanyCapture, alreadyMatchedLegalName: string): EvidenceItem[] {
-  const firstPeople = collectPeople(first);
-  const secondPeople = collectPeople(second);
+function comparePeople(first: PreparedCompany, second: PreparedCompany, alreadyMatchedLegalName: string): EvidenceItem[] {
   const evidence: EvidenceItem[] = [];
   const matched = new Set<string>();
 
-  for (const firstPerson of firstPeople) {
-    for (const secondPerson of secondPeople) {
+  for (const firstPerson of first.people) {
+    for (const secondPerson of second.people) {
       if (
         !firstPerson.normalized ||
         firstPerson.normalized !== secondPerson.normalized ||
@@ -219,19 +239,18 @@ function comparePeople(first: CompanyCapture, second: CompanyCapture, alreadyMat
       }
 
       matched.add(firstPerson.normalized);
-      const description = formatPersonMatchDescription(first, firstPerson, second, secondPerson);
       evidence.push(
-        makePairEvidence(
-          "samePersonName",
-          "strong",
-          "high",
-          [first, second],
-          "人员/股东",
-          firstPerson.original,
-          [formatPersonOriginalValue(firstPerson), formatPersonOriginalValue(secondPerson)],
-          [firstPerson.normalized],
-          description,
-        ),
+        makeEvidence({
+          kind: "samePersonName",
+          strength: "strong",
+          riskLevel: "high",
+          companies: [first.company, second.company],
+          fieldLabel: "人员/股东",
+          matchedValue: firstPerson.original,
+          originalValues: [formatPersonOriginalValue(firstPerson), formatPersonOriginalValue(secondPerson)],
+          normalizedValues: [firstPerson.normalized],
+          description: formatPersonMatchDescription(first.company, firstPerson, second.company, secondPerson),
+        }),
       );
     }
   }
@@ -239,27 +258,25 @@ function comparePeople(first: CompanyCapture, second: CompanyCapture, alreadyMat
   return evidence;
 }
 
-function compareAddresses(first: CompanyCapture, second: CompanyCapture): EvidenceItem[] {
-  const firstTokens = normalizeAddressTokens(first.address);
-  const secondTokens = normalizeAddressTokens(second.address);
-  const sharedTokens = firstTokens.filter((token) => secondTokens.includes(token));
+function compareAddresses(first: PreparedCompany, second: PreparedCompany): EvidenceItem[] {
+  const sharedTokens = first.addressTokens.filter((token) => second.addressTokens.includes(token));
 
   if (sharedTokens.length < 2) {
     return [];
   }
 
   return [
-    makePairEvidence(
-      "addressSimilarity",
-      "suspicious",
-      "low",
-      [first, second],
-      "注册地址",
-      sharedTokens.join("、"),
-      [first.address ?? "", second.address ?? ""],
-      sharedTokens,
-      "两家企业注册地址存在多个相同关键地址片段",
-    ),
+    makeEvidence({
+      kind: "addressSimilarity",
+      strength: "suspicious",
+      riskLevel: "low",
+      companies: [first.company, second.company],
+      fieldLabel: "注册地址",
+      matchedValue: sharedTokens.join("、"),
+      originalValues: [first.company.address ?? "", second.company.address ?? ""],
+      normalizedValues: sharedTokens,
+      description: "两家企业注册地址存在多个相同关键地址片段",
+    }),
   ];
 }
 
@@ -312,42 +329,14 @@ function companyShortName(company: CompanyCapture): string {
   return company.shortName || company.companyName;
 }
 
-function collectEmails(company: CompanyCapture): string[] {
-  return Array.from(new Set(collectOriginalEmails(company).map(normalizeEmail).filter(Boolean)));
-}
-
 function collectOriginalEmails(company: CompanyCapture): string[] {
   const values = [...(company.emails ?? []), company.email ?? ""].filter(Boolean);
   return Array.from(new Set(values));
 }
 
-function makePairEvidence(
-  kind: EvidenceKind,
-  strength: EvidenceStrength,
-  riskLevel: RiskLevel,
-  companies: [CompanyCapture, CompanyCapture],
-  fieldLabel: string,
-  matchedValue: string,
-  originalValues: string[],
-  normalizedValues: string[],
-  description: string,
-): EvidenceItem {
-  return makeEvidence({
-    kind,
-    strength,
-    riskLevel,
-    companies,
-    fieldLabel,
-    matchedValue,
-    originalValues,
-    normalizedValues,
-    description,
-  });
-}
-
 function makeEvidence(input: {
   kind: EvidenceKind;
-  strength: EvidenceStrength;
+  strength: EvidenceItem["strength"];
   riskLevel: RiskLevel;
   companies: CompanyCapture[];
   fieldLabel: string;

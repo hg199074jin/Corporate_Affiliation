@@ -1,4 +1,5 @@
 import { riskbirdLabelKeywords, riskbirdSelectors } from "./riskbirdSelectors";
+import { STATUS_ATTENTION_KIND_KEYWORDS } from "../shared/labels";
 import { makeCompanyShortName, normalizePhoneList } from "../shared/normalize";
 import type { CompanyCapture, StatusAttention } from "../shared/types";
 
@@ -36,7 +37,6 @@ export function extractRiskbirdCompany(document: Document, capturedAt = Date.now
     companyName,
     shortName: makeCompanyShortName(companyName),
     status: status || null,
-    abnormalDate: statusAttention?.kind === "abnormal" ? statusAttention.date : null,
     statusAttention,
     legalRepresentative: legalRepresentative || null,
     address: address || null,
@@ -555,14 +555,7 @@ function parseStatusAttention(status: string, pageText = ""): StatusAttention | 
     return null;
   }
 
-  const statusKindMap: Array<[StatusAttention["kind"], string]> = [
-    ["cancellation", "注销"],
-    ["revocation", "吊销"],
-    ["other", "撤销"],
-    ["abnormal", "经营异常"],
-    ["moveOut", "迁出"],
-  ];
-  const matched = statusKindMap.find(([, label]) => status.includes(label));
+  const matched = STATUS_ATTENTION_KIND_KEYWORDS.find(([, label]) => status.includes(label));
   if (!matched) {
     return null;
   }

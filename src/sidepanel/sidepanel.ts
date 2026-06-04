@@ -1,5 +1,7 @@
 import "./sidepanel.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
+import { emptyToNull, escapeHtml, formatTime, getEmails, splitList } from "../shared/format";
+import { RISK_LABELS, STATUS_ATTENTION_KIND_KEYWORDS, STRENGTH_LABELS } from "../shared/labels";
 import type {
   CapturesClearResult,
   CapturesListResult,
@@ -18,16 +20,12 @@ import type {
 
 interface SidePanelViewState {
   captures: CompanyCapture[];
-  latestResult: ComparisonResult | null;
   history: HistoryRecord[];
-  latestRecordId: string | null;
 }
 
 const state: SidePanelViewState = {
   captures: [],
-  latestResult: null,
   history: [],
-  latestRecordId: null,
 };
 
 const elements = {
@@ -88,13 +86,6 @@ async function refreshState(): Promise<void> {
 
   if (historyResponse.ok) {
     state.history = historyResponse.data.records;
-    if (state.captures.length === 0) {
-      state.latestResult = null;
-      state.latestRecordId = null;
-    } else {
-      state.latestRecordId = state.history[0]?.id ?? state.latestRecordId;
-      state.latestResult = state.history[0]?.result ?? state.latestResult;
-    }
   }
 }
 
@@ -123,37 +114,38 @@ async function generateComparison(): Promise<void> {
     throw new Error(response.error);
   }
 
-  state.latestResult = response.data.result;
-  state.latestRecordId = response.data.record.id;
   await refreshState();
 }
 
 async function openLatestDetail(): Promise<void> {
-  if (!state.latestRecordId) {
+  const recordId = state.history[0]?.id;
+  if (!recordId) {
     throw new Error("请先生成比对结果");
   }
 
-  const response = await sendMessage<DetailOpenResult>({ type: "detail.open", recordId: state.latestRecordId });
+  const response = await sendMessage<DetailOpenResult>({ type: "detail.open", recordId });
   if (!response.ok) {
     throw new Error(response.error);
   }
 }
 
 async function copyConclusion(): Promise<void> {
-  if (!state.latestResult) {
+  const result = state.history[0]?.result;
+  if (!result) {
     throw new Error("请先生成比对结果");
   }
 
-  await navigator.clipboard.writeText(buildCopyConclusionText(state.latestResult));
+  await navigator.clipboard.writeText(buildCopyConclusionText(result));
   setStatus("结论已复制");
 }
 
 async function exportExcel(): Promise<void> {
-  if (!state.latestRecordId) {
+  const recordId = state.history[0]?.id;
+  if (!recordId) {
     throw new Error("请先生成比对结果");
   }
 
-  const response = await sendMessage<ExportExcelResult>({ type: "export.excel", recordId: state.latestRecordId });
+  const response = await sendMessage<ExportExcelResult>({ type: "export.excel", recordId });
   if (!response.ok) {
     throw new Error(response.error);
   }
@@ -165,18 +157,21 @@ async function exportExcel(): Promise<void> {
 }
 
 function render(): void {
+  const latestResult = state.history[0]?.result ?? null;
+  const latestRecordId = state.history[0]?.id ?? null;
+
   elements.captureCount.textContent = `${state.captures.length} 家`;
   elements.generateComparison.disabled = state.captures.length < 2;
   elements.clearCaptures.disabled = state.captures.length === 0;
-  elements.openDetail.disabled = !state.latestRecordId;
-  elements.copyConclusion.disabled = !state.latestResult;
-  elements.exportExcel.disabled = !state.latestRecordId;
+  elements.openDetail.disabled = !latestRecordId;
+  elements.copyConclusion.disabled = !latestResult;
+  elements.exportExcel.disabled = !latestRecordId;
 
-  renderRiskBadge(state.latestResult?.riskLevel ?? "none");
+  renderRiskBadge(latestResult?.riskLevel ?? "none");
   renderLimitNotice();
   renderCaptures();
-  renderResult();
-  renderEvidence();
+  renderResult(latestResult);
+  renderEvidence(latestResult);
   renderHistory();
   setStatus(state.captures.length > 0 ? `已采集 ${state.captures.length} 家企业` : "等待采集企业");
 }
@@ -218,26 +213,26 @@ function renderCaptures(): void {
   }
 }
 
-function renderResult(): void {
-  if (!state.latestResult) {
+function renderResult(latestResult: ComparisonResult | null): void {
+  if (!latestResult) {
     elements.resultTime.textContent = "暂无";
     elements.resultSummary.className = "result-summary empty";
     elements.resultSummary.textContent = "采集至少两家企业后生成比对结果。";
     return;
   }
 
-  elements.resultTime.textContent = formatTime(state.latestResult.comparedAt);
+  elements.resultTime.textContent = formatTime(latestResult.comparedAt);
   elements.resultSummary.className = "result-summary";
   elements.resultSummary.innerHTML = `
-    <strong>${escapeHtml(riskLabel(state.latestResult.riskLevel))}</strong>
-    <p>${escapeHtml(state.latestResult.summary)}</p>
-    <p class="hint">${escapeHtml(state.latestResult.conclusion)}</p>
+    <strong>${escapeHtml(RISK_LABELS[latestResult.riskLevel])}</strong>
+    <p>${escapeHtml(latestResult.summary)}</p>
+    <p class="hint">${escapeHtml(latestResult.conclusion)}</p>
   `;
 }
 
-function renderEvidence(): void {
-  const evidence = state.latestResult?.evidence.slice(0, 8) ?? [];
-  elements.evidenceCount.textContent = `${state.latestResult?.evidence.length ?? 0} 条`;
+function renderEvidence(latestResult: ComparisonResult | null): void {
+  const evidence = latestResult?.evidence.slice(0, 8) ?? [];
+  elements.evidenceCount.textContent = `${latestResult?.evidence.length ?? 0} 条`;
 
   if (evidence.length === 0) {
     elements.evidenceTable.innerHTML = '<tr><td colspan="4" class="empty-cell">暂无证据</td></tr>';
@@ -253,7 +248,7 @@ function renderEvidenceRow(item: EvidenceItem): string {
       <td>${escapeHtml(item.fieldLabel)}</td>
       <td>${escapeHtml(item.companyNames.join("、"))}</td>
       <td>${escapeHtml(item.matchedValue)}</td>
-      <td>${escapeHtml(strengthLabel(item.strength))}</td>
+      <td>${escapeHtml(STRENGTH_LABELS[item.strength])}</td>
     </tr>
   `;
 }
@@ -272,7 +267,7 @@ function renderHistory(): void {
           <div class="history-head">
             <div class="history-title">
               <h3>${escapeHtml(record.title)}</h3>
-              <p class="meta">${formatTime(record.createdAt)} / ${escapeHtml(riskLabel(record.result.riskLevel))}</p>
+              <p class="meta">${formatTime(record.createdAt)} / ${escapeHtml(RISK_LABELS[record.result.riskLevel])}</p>
             </div>
             <button class="icon-button" type="button" data-open-record="${escapeHtml(record.id)}">打开</button>
           </div>
@@ -283,14 +278,13 @@ function renderHistory(): void {
 
   for (const button of elements.historyList.querySelectorAll<HTMLButtonElement>("[data-open-record]")) {
     button.addEventListener("click", () => {
-      state.latestRecordId = button.dataset.openRecord ?? state.latestRecordId;
       void runAction("正在打开明细页", openLatestDetail);
     });
   }
 }
 
 function renderRiskBadge(riskLevel: RiskLevel): void {
-  elements.riskBadge.textContent = riskLabel(riskLevel);
+  elements.riskBadge.textContent = RISK_LABELS[riskLevel];
   elements.riskBadge.className = `risk-badge risk-${riskLevel}`;
 }
 
@@ -309,7 +303,7 @@ function openEditDialog(id: string): void {
   elements.editCompanyId.value = capture.id;
   elements.editCompanyName.value = capture.companyName;
   elements.editStatus.value = capture.status ?? "";
-  elements.editStatusDate.value = capture.statusAttention?.date ?? capture.abnormalDate ?? "";
+  elements.editStatusDate.value = capture.statusAttention?.date ?? "";
   elements.editLegalRepresentative.value = capture.legalRepresentative ?? "";
   elements.editAddress.value = capture.address ?? "";
   elements.editPhones.value = capture.phones.join("、");
@@ -335,7 +329,6 @@ async function saveEditedCapture(): Promise<void> {
     ...current,
     companyName: elements.editCompanyName.value.trim() || current.companyName,
     status,
-    abnormalDate: statusAttention?.kind === "abnormal" ? statusAttention.date : null,
     statusAttention,
     legalRepresentative: emptyToNull(elements.editLegalRepresentative.value),
     address: emptyToNull(elements.editAddress.value),
@@ -372,12 +365,14 @@ async function runAction(label: string, action: () => Promise<void>): Promise<vo
 }
 
 function setBusy(isBusy: boolean): void {
+  const latestRecordId = state.history[0]?.id ?? null;
+  const latestResult = state.history[0]?.result ?? null;
   elements.captureCurrent.disabled = isBusy;
   elements.generateComparison.disabled = isBusy || state.captures.length < 2;
   elements.clearCaptures.disabled = isBusy || state.captures.length === 0;
-  elements.openDetail.disabled = isBusy || !state.latestRecordId;
-  elements.copyConclusion.disabled = isBusy || !state.latestResult;
-  elements.exportExcel.disabled = isBusy || !state.latestRecordId;
+  elements.openDetail.disabled = isBusy || !latestRecordId;
+  elements.copyConclusion.disabled = isBusy || !latestResult;
+  elements.exportExcel.disabled = isBusy || !latestRecordId;
 }
 
 function setStatus(text: string): void {
@@ -394,48 +389,6 @@ function getElement<TElement extends HTMLElement>(id: string): TElement {
     throw new Error(`Missing element: ${id}`);
   }
   return element as TElement;
-}
-
-function riskLabel(riskLevel: RiskLevel): string {
-  return (
-    {
-      high: "高风险",
-      medium: "中风险",
-      low: "低风险/待核实",
-      none: "未发现明显关联",
-    } satisfies Record<RiskLevel, string>
-  )[riskLevel];
-}
-
-function strengthLabel(strength: EvidenceItem["strength"]): string {
-  return {
-    strong: "强命中",
-    suspicious: "疑似命中",
-    statusAttention: "高关注",
-  }[strength];
-}
-
-function formatTime(timestamp: number): string {
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(timestamp);
-}
-
-function emptyToNull(value: string): string | null {
-  const normalized = value.trim();
-  return normalized ? normalized : null;
-}
-
-function splitList(value: string): string[] {
-  return value.split(/[、,，;；\s]+/).map((item) => item.trim()).filter(Boolean);
-}
-
-function getEmails(capture: CompanyCapture): string[] {
-  return capture.emails?.length ? capture.emails : capture.email ? [capture.email] : [];
 }
 
 function formatExecutives(executives: CompanyCapture["executives"]): string {
@@ -458,14 +411,7 @@ function buildEditedStatusAttention(
   date: string | null,
   current: CompanyCapture["statusAttention"],
 ): CompanyCapture["statusAttention"] {
-  const kindMap = [
-    ["cancellation", "注销"],
-    ["revocation", "吊销"],
-    ["other", "撤销"],
-    ["abnormal", "经营异常"],
-    ["moveOut", "迁出"],
-  ] as const;
-  const matched = kindMap.find(([, label]) => status?.includes(label));
+  const matched = STATUS_ATTENTION_KIND_KEYWORDS.find(([, label]) => status?.includes(label));
   if (!matched) {
     return null;
   }
@@ -476,17 +422,4 @@ function buildEditedStatusAttention(
     label: matched[1],
     rawText: current?.rawText ?? [status, date].filter(Boolean).join(" "),
   };
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => {
-    const entities: Record<string, string> = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    };
-    return entities[char];
-  });
 }

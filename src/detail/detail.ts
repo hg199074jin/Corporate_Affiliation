@@ -1,5 +1,7 @@
 import "./detail.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
+import { escapeHtml, formatDateTime, getEmails, truncate } from "../shared/format";
+import { RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
 import type {
   ComparisonResult,
   CompanyCapture,
@@ -157,8 +159,8 @@ function renderEvidenceTable(evidence: EvidenceItem[]): string {
           <td>${escapeHtml(item.fieldLabel)}</td>
           <td>${escapeHtml(item.companyNames.join("、"))}</td>
           <td>${escapeHtml(item.matchedValue)}</td>
-          <td>${escapeHtml(strengthLabel(item.strength))}</td>
-          <td>${escapeHtml(riskLabel(item.riskLevel))}</td>
+          <td>${escapeHtml(STRENGTH_LABELS[item.strength])}</td>
+          <td>${escapeHtml(RISK_LABELS[item.riskLevel])}</td>
           <td>${escapeHtml(item.description)}</td>
         </tr>
       `,
@@ -202,7 +204,7 @@ function renderWarnings(result: ComparisonResult): string {
 }
 
 function renderRiskBadge(riskLevel: RiskLevel): void {
-  elements.riskBadge.textContent = riskLabel(riskLevel);
+  elements.riskBadge.textContent = RISK_LABELS[riskLevel];
   elements.riskBadge.className = `risk-badge risk-${riskLevel}`;
 }
 
@@ -272,58 +274,4 @@ function getElement<TElement extends HTMLElement>(id: string): TElement {
     throw new Error(`Missing element: ${id}`);
   }
   return element as TElement;
-}
-
-function riskLabel(riskLevel: RiskLevel): string {
-  return (
-    {
-      high: "高风险",
-      medium: "中风险",
-      low: "低风险/待核实",
-      none: "未发现明显关联",
-    } satisfies Record<RiskLevel, string>
-  )[riskLevel];
-}
-
-function strengthLabel(strength: EvidenceItem["strength"]): string {
-  return {
-    strong: "强命中",
-    suspicious: "疑似命中",
-    statusAttention: "高关注",
-  }[strength];
-}
-
-function formatDateTime(timestamp: number): string {
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(timestamp);
-}
-
-function truncate(value: string, maxLength: number): string {
-  if (value.length <= maxLength) {
-    return value;
-  }
-  return `${value.slice(0, maxLength)}…`;
-}
-
-function getEmails(company: CompanyCapture): string[] {
-  return company.emails?.length ? company.emails : company.email ? [company.email] : [];
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => {
-    const entities: Record<string, string> = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    };
-    return entities[char];
-  });
 }

@@ -1,5 +1,7 @@
 import * as XLSX from "xlsx";
-import type { ComparisonResult, EvidenceItem, EvidenceStrength, RiskLevel } from "./types";
+import { getEmails } from "./format";
+import { RISK_LABELS, STRENGTH_LABELS } from "./labels";
+import type { ComparisonResult, EvidenceItem } from "./types";
 
 const SHEET_NAMES = {
   conclusion: "比对结论",
@@ -18,14 +20,15 @@ export function buildComparisonWorkbook(result: ComparisonResult): XLSX.WorkBook
 }
 
 function buildConclusionRows(result: ComparisonResult): Array<Record<string, string | number>> {
+  const statusAttentionHits = result.evidence.filter((item) => item.strength === "statusAttention");
   return [
     {
       已采集企业数量: result.companies.length,
       涉及企业名称列表: result.companies.map((company) => company.companyName).join("、"),
       整体判断: result.conclusion,
-      风险等级: riskLevelLabel(result.riskLevel),
+      风险等级: RISK_LABELS[result.riskLevel],
       命中摘要: result.summary,
-      高度关注事项: result.statusAttentionHits
+      高度关注事项: statusAttentionHits
         .map((item) => `${item.companyNames.join("、")}：${item.matchedValue}${item.details ? `（${item.details}）` : ""}`)
         .join("；"),
       采集时间: new Date(result.comparedAt).toISOString(),
@@ -52,7 +55,7 @@ function buildRawRows(result: ComparisonResult): Array<Record<string, string | n
   return result.companies.map((company) => ({
     企业名称: company.companyName,
     登记状态: company.status ?? "",
-    注销吊销异常状态时间: company.statusAttention?.date ?? company.abnormalDate ?? "",
+    注销吊销异常状态时间: company.statusAttention?.date ?? "",
     法定代表人: company.legalRepresentative ?? "",
     注册地址: company.address ?? "",
     联系电话列表: company.phones.join("、"),
@@ -64,36 +67,15 @@ function buildRawRows(result: ComparisonResult): Array<Record<string, string | n
   }));
 }
 
-function getEmails(company: ComparisonResult["companies"][number]): string[] {
-  return company.emails?.length ? company.emails : company.email ? [company.email] : [];
-}
-
 function findSourceUrl(item: EvidenceItem, index: number): string {
   const descriptionMatch = item.description.match(/https?:\/\/\S+/);
   return descriptionMatch ? descriptionMatch[0] : "";
 }
 
-function riskLevelLabel(level: RiskLevel): string {
-  return (
-    {
-      high: "高风险",
-      medium: "中风险",
-      low: "低风险/待核实",
-      none: "未发现明显关联",
-    } satisfies Record<RiskLevel, string>
-  )[level];
-}
-
-function judgmentTypeLabel(strength: EvidenceStrength, originalValues: string[], index: number): string {
+function judgmentTypeLabel(strength: EvidenceItem["strength"], originalValues: string[], index: number): string {
   const value = originalValues[index];
   if (!value) {
     return "字段缺失";
   }
-  return (
-    {
-      strong: "强命中",
-      suspicious: "疑似命中",
-      statusAttention: "高度关注",
-    } satisfies Record<EvidenceStrength, string>
-  )[strength];
+  return STRENGTH_LABELS[strength];
 }

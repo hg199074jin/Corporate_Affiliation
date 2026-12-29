@@ -1,6 +1,6 @@
 import "./detail.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
-import { escapeHtml, formatDateTime, formatPersonnelChange, formatPersonnelChanges, getEmails, truncate } from "../shared/format";
+import { escapeHtml, formatDateTime, formatFieldLabel, formatPersonnelChange, formatPersonnelChanges, getEmails, truncate } from "../shared/format";
 import { buildRelationGraph } from "../shared/graph";
 import { RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
 import type {
@@ -204,9 +204,11 @@ function renderCompanyCard(company: CompanyCapture): string {
   const statusChip = company.status
     ? `<span class="chip ${company.statusAttention ? "chip-warning" : ""}">${escapeHtml(company.status)}${
         company.statusAttention?.date ? `（${escapeHtml(company.statusAttention.date)}）` : ""
-      }</span>`
+      }${company.statusAttention && !company.status.includes(company.statusAttention.label) ? ` · ${escapeHtml(company.statusAttention.label)}` : ""}</span>`
     : "";
-  const missingChips = company.missingFields.map((field) => `<span class="chip chip-warning">缺失 ${escapeHtml(field)}</span>`).join("");
+  const missingChips = company.missingFields
+    .map((field) => `<span class="chip chip-warning">缺失 ${escapeHtml(formatFieldLabel(field))}</span>`)
+    .join("");
   const warningChips = company.warnings.map((warning) => `<span class="chip chip-warning">${escapeHtml(warning)}</span>`).join("");
   const executives = company.executives
     .map((person) => `${escapeHtml(person.name)}${person.role ? `（${escapeHtml(person.role)}）` : ""}`)

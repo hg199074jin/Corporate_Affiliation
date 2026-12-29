@@ -1,5 +1,5 @@
 import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
-import { collectRiskbirdBusinessInfo } from "./riskbirdV2Extractor";
+import { activateRiskbirdBasicTab, collectRiskbirdBusinessInfo } from "./riskbirdV2Extractor";
 import {
   collectRiskbirdPersonnelChanges,
   expandRiskbirdPhoneMenus,
@@ -36,7 +36,8 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       return false;
     }
 
-    prepareRiskbirdDynamicSections(document)
+    activateRiskbirdBasicTab(document)
+      .then(() => prepareRiskbirdDynamicSections(document))
       .then(() => expandRiskbirdPhoneMenus(document))
       .then(() => collectRiskbirdPersonnelChanges(document))
       .then(async (personnelChanges) => {

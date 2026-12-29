@@ -172,6 +172,7 @@ export interface CompanyCapture {
   sourceUrl: string;
   capturedAt: number;
   missingFields: string[];
+  emptyFields?: string[];
   warnings: string[];
   creditCode?: string | null;
   companyType?: string | null;

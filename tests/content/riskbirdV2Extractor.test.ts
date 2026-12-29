@@ -1,6 +1,6 @@
 import { JSDOM } from "jsdom";
 import { vi } from "vitest";
-import { collectRiskbirdBusinessInfo, extractRiskbirdV2Fields } from "../../src/content/riskbirdV2Extractor";
+import { activateRiskbirdBasicTab, collectRiskbirdBusinessInfo, extractRiskbirdV2Fields } from "../../src/content/riskbirdV2Extractor";
 
 describe("riskbird V2 module extraction", () => {
   it("extracts structured shareholders, controllers, equity, branches, groups and public event tables", () => {
@@ -138,5 +138,70 @@ describe("Riskbird business-information tab supplement", () => {
     const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-item"));
     expect(tabs[1].classList.contains("info-tabs-item-checked")).toBe(true);
     expect(scrollTo).toHaveBeenCalledWith(dom.window.scrollX, dom.window.scrollY);
+  });
+
+  it("does not warn when business-info page legitimately has zero business tables but annual reports are rendered", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-top">
+        <div class="info-tabs-item info-tabs-item-checked">基本信息 1</div>
+        <div class="info-tabs-item">经营信息 7</div>
+      </div>
+      <div id="page"><p>基本信息</p></div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    dom.window.scrollTo = (() => undefined) as typeof dom.window.scrollTo;
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-item"));
+    const page = document.getElementById("page")!;
+    const basicHtml = "<p>基本信息</p>";
+    const businessHtml = `
+      <div class="xs-data-module-header-title">企业年报</div>
+      <a href="/detail/annualReport/eX?arCheYear=2024">2024年度报告 2025-03-01</a>
+    `;
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((item) => item.classList.toggle("info-tabs-item-checked", item === tab));
+        page.innerHTML = index === 1 ? businessHtml : basicHtml;
+      });
+    });
+
+    const result = await collectRiskbirdBusinessInfo(document, 1);
+
+    expect(result.warnings).toEqual([]);
+    expect(result.fields.annualReportLinks).toHaveLength(1);
+    expect(result.fields.biddingRecords).toEqual([]);
+    expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
+  });
+
+  it("switches from a non-basic top tab back to 基本信息 so basic fields are available before capture", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-top">
+        <div class="info-tabs-item">基本信息 2</div>
+        <div class="info-tabs-item info-tabs-item-checked">经营信息 3</div>
+      </div>
+      <div id="page"><p>business</p></div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-item"));
+    const page = document.getElementById("page")!;
+    const basicHtml =
+      '<table class="xs-descriptions-box"><tbody><tr><th>统一社会信用代码</th><td>TESTCODE</td></tr></tbody></table>';
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((item) => item.classList.toggle("info-tabs-item-checked", item === tab));
+        page.innerHTML = index === 0 ? basicHtml : "<p>business</p>";
+      });
+    });
+
+    const ok = await activateRiskbirdBasicTab(document, 0);
+
+    expect(ok).toBe(true);
+    expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
+    expect(page.textContent).toContain("统一社会信用代码");
   });
 });

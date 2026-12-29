@@ -121,10 +121,11 @@ export async function collectRiskbirdBusinessInfo(
       view?.scrollTo(0, Math.round(scrollHeight * ratio));
       await sleep(Math.max(120, Math.min(waitMs, 300)));
     }
-    await waitForBusinessRows(document, waitMs > 0 ? Math.max(2500, waitMs * 8) : 0);
+    await waitForBusinessReady(document, waitMs > 0 ? Math.max(2500, waitMs * 8) : 0);
   }
-  const hasRows = businessTablesHaveRows(document);
-  if (!hasRows && waitMs > 0) {
+  const pending = businessTablesPending(document);
+  const rendered = businessPageRendered(document);
+  if (waitMs > 0 && (pending || !rendered)) {
     warnings.push("经营信息页签数据未返回或仍在加载，招投标/行政许可/客户/年报链接可能不完整");
   }
   const fields = extractRiskbirdV2Fields(document, cleanText(document.body?.textContent), null, []);
@@ -152,39 +153,73 @@ export async function collectRiskbirdBusinessInfo(
   };
 }
 
-async function waitForBusinessRows(document: Document, timeoutMs: number): Promise<void> {
+export async function activateRiskbirdBasicTab(document: Document, waitMs = 300): Promise<boolean> {
+  const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-top .info-tabs-item"));
+  const basicTab = tabs.find((tab) => cleanText(tab.textContent).startsWith("基本信息"));
+  if (!basicTab) {
+    return false;
+  }
+  const active = cleanText(basicTab.className).includes("info-tabs-item-checked");
+  if (!active) {
+    basicTab.click();
+    await sleep(waitMs);
+  }
+  if (waitMs > 0) {
+    const deadline = Date.now() + Math.max(2000, waitMs * 8);
+    while (Date.now() < deadline) {
+      if (basicInfoGridLoaded(document)) {
+        return true;
+      }
+      await sleep(120);
+    }
+  }
+  return basicInfoGridLoaded(document);
+}
+
+function basicInfoGridLoaded(document: Document): boolean {
+  if (document.querySelector("table.xs-descriptions-box")) {
+    return true;
+  }
+  return Array.from(document.querySelectorAll("th, td")).some(
+    (cell) => cleanText(cell.textContent) === "统一社会信用代码",
+  );
+}
+
+async function waitForBusinessReady(document: Document, timeoutMs: number): Promise<void> {
   if (timeoutMs <= 0) {
     return;
   }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (businessTablesHaveRows(document)) {
+    if (businessPageRendered(document) && !businessTablesPending(document)) {
       return;
     }
     await sleep(120);
   }
 }
 
-function businessTablesHaveRows(document: Document): boolean {
-  let foundBusinessTable = false;
+function businessPageRendered(document: Document): boolean {
+  const titles = Array.from(document.querySelectorAll(".xs-data-module-header-title")).map((element) =>
+    cleanText(element.textContent),
+  );
+  return titles.some((title) => /企业年报|招投标|行政许可|客户/.test(title));
+}
+
+function businessTablesPending(document: Document): boolean {
   for (const table of Array.from(document.querySelectorAll("table"))) {
-    if ((table as HTMLElement).offsetParent === null) {
-      continue;
-    }
     const headers = Array.from(table.querySelectorAll("thead th")).map((cell) => cleanText(cell.textContent));
     if (!headers.some((header) => /公告标题|客户名称|许可文件编号|许可文件名称/.test(header))) {
       continue;
     }
-    foundBusinessTable = true;
     if (table.querySelectorAll("tbody tr .xs-skeleton").length > 0) {
-      return false;
+      return true;
     }
     const rows = Array.from(table.querySelectorAll("tbody tr"));
     if (rows.length === 0 || rows.every((row) => cleanText(row.textContent).length === 0)) {
-      return false;
+      return true;
     }
   }
-  return foundBusinessTable;
+  return false;
 }
 
 function sleep(waitMs: number): Promise<void> {

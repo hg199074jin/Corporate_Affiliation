@@ -56,6 +56,46 @@ describe("extractRiskbirdCompany", () => {
     expect(capture.establishmentDate).toBe("2013-05-06");
   });
 
+  it("handles individual-business page: operator, status 其他, 经营异常 tag, explicit empty fields and duplicated address prefix", () => {
+    const document = new JSDOM(
+      `
+      <div class="info-basic-content">
+        <div class="info-basic-name">
+          <div class="xs-clip-text xs-clip-on info-basic-grow-bold">开封市测试百货商行
+            <div class="popover-box"><div class="popover-tag"><span class="before-text">其他</span></div></div>
+            <span class="new-clip-btn">复制</span>
+          </div>
+        </div>
+        <div class="info-basic-tags">
+          <div class="popover-tag">个体工商户</div>
+          <div class="red popover-tag"><span class="before-text">经营异常</span></div>
+        </div>
+        <div class="info-basic-table">
+          <div class="info-basic-grow">经营者： 测试经营者</div>
+          <div class="info-basic-grow">邮箱： 暂无</div>
+        </div>
+        <table><tbody>
+          <tr><th>注册地址</th><td>河南省开封市金明区河南省开封市金明区杏花营农场农垦路013号复制</td></tr>
+        </tbody></table>
+        <p>高级职员 0</p>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/individual-business.html" },
+    ).window.document;
+
+    const capture = extractRiskbirdCompany(document);
+
+    expect(capture.legalRepresentative).toBe("测试经营者");
+    expect(capture.status).toBe("其他");
+    expect(capture.statusAttention).toMatchObject({ kind: "abnormal", label: "经营异常" });
+    expect(capture.address).toBe("河南省开封市金明区杏花营农场农垦路013号");
+    expect(capture.emptyFields).toEqual(expect.arrayContaining(["email", "executives"]));
+    expect(capture.missingFields).not.toContain("legalRepresentative");
+    expect(capture.missingFields).not.toContain("status");
+    expect(capture.missingFields).not.toContain("email");
+    expect(capture.missingFields).not.toContain("executives");
+  });
+
   it("records missing fields and warns when more phones are not expanded", () => {
     const document = new JSDOM(
       `

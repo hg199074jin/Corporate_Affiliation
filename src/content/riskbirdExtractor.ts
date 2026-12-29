@@ -49,13 +49,15 @@ export function extractRiskbirdCompany(
   const legalRepresentative =
     normalizePersonText(extractByLabels(document, riskbirdLabelKeywords.legalRepresentative)) ||
     normalizePersonText(extractTextValue(pageText, riskbirdLabelKeywords.legalRepresentative));
-  const address = extractByLabels(document, riskbirdLabelKeywords.address) || extractTextValue(pageText, riskbirdLabelKeywords.address);
+  const rawAddress =
+    extractByLabels(document, riskbirdLabelKeywords.address) || extractTextValue(pageText, riskbirdLabelKeywords.address);
+  const address = collapseRepeatedAddressPrefix(rawAddress);
   const emails = extractEmails(document, pageText);
   const email = emails[0] ?? null;
   const phoneResult = extractPhones(document);
   const shareholders = extractShareholders(document);
   const executives = extractExecutives(document);
-  const statusAttention = parseStatusAttention(status, pageText);
+  const statusAttention = parseStatusAttention(status, pageText) ?? extractHeaderTagStatusAttention(document);
   const establishmentDate = extractEstablishmentDate(document, pageText);
   const personnelChanges = preparedPersonnelChanges ?? extractPersonnelChangesFromDocument(document);
   const v2Fields = extractRiskbirdV2Fields(document, pageText, address || null, personnelChanges.changeRecords ?? []);
@@ -81,12 +83,20 @@ export function extractRiskbirdCompany(
     sourceUrl,
     capturedAt,
     missingFields: [],
+    emptyFields: [],
     warnings: Array.from(new Set([...phoneResult.warnings, ...personnelChanges.warnings])),
   };
 
+  if (!email && /邮箱\s*[:：]\s*暂无/.test(pageText)) {
+    capture.emptyFields = [...(capture.emptyFields ?? []), "email"];
+  }
+  if (executives.length === 0 && /高级职员\s*0(?:\D|$)/.test(pageText)) {
+    capture.emptyFields = [...(capture.emptyFields ?? []), "executives"];
+  }
   capture.missingFields = REQUIRED_FIELDS.filter((field) => {
     const value = capture[field];
-    return Array.isArray(value) ? value.length === 0 : !value;
+    const isEmpty = Array.isArray(value) ? value.length === 0 : !value;
+    return isEmpty && !capture.emptyFields?.includes(field);
   });
 
   return capture;
@@ -638,7 +648,28 @@ function cleanupFieldValue(value: string, labels: readonly string[]): string {
 
 function normalizeStatusText(value: string): string {
   const cleaned = cleanupFieldValue(value, riskbirdLabelKeywords.status);
-  return /(在营|存续|正常|开业|迁出|注销|吊销|撤销|经营异常|停业|清算)/.test(cleaned) ? cleaned : "";
+  return /(在营|存续|正常|开业|迁出|注销|吊销|撤销|经营异常|停业|清算|其他)/.test(cleaned) ? cleaned : "";
+}
+
+function collapseRepeatedAddressPrefix(value: string): string {
+  const trimmed = value.trim();
+  const matched = trimmed.match(/^(.{4,40}?)\1/);
+  return matched ? `${matched[1]}${trimmed.slice(matched[0].length)}` : trimmed;
+}
+
+function extractHeaderTagStatusAttention(document: Document): StatusAttention | null {
+  const tags = Array.from(document.querySelectorAll(".info-basic-tags .popover-tag"));
+  for (const tag of tags) {
+    const text = cleanText(tag.textContent);
+    if (!text) {
+      continue;
+    }
+    const matched = findStatusAttentionMatch(text);
+    if (matched) {
+      return { kind: matched[0], date: null, label: matched[1], rawText: text };
+    }
+  }
+  return null;
 }
 
 function extractEmailFromText(text: string): string {

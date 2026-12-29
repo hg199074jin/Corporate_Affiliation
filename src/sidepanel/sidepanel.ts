@@ -1,6 +1,6 @@
 import "./sidepanel.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
-import { emptyToNull, escapeHtml, formatTime, getEmails, splitList } from "../shared/format";
+import { emptyToNull, escapeHtml, formatFieldLabel, formatTime, getEmails, splitList } from "../shared/format";
 import { findStatusAttentionMatch, RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
 import { makeCompanyShortName } from "../shared/normalize";
 import {
@@ -255,11 +255,19 @@ function renderCaptures(): void {
       const statusText = capture.status
         ? `${capture.status}${capture.statusAttention?.date ? `（${capture.statusAttention.date}）` : ""}`
         : "";
+      const attentionText =
+        capture.statusAttention && !statusText.includes(capture.statusAttention.label)
+          ? capture.statusAttention.label
+          : "";
+      const emailText = getEmails(capture).join("、") || (capture.emptyFields?.includes("email") ? "暂无" : "-");
+      const executivesText =
+        formatExecutives(capture.executives) || (capture.emptyFields?.includes("executives") ? "暂无" : "-");
       const changeCount = (capture.changeRecords ?? []).length || (capture.personnelChanges ?? []).length;
       const personnelChangeCount = (capture.personnelChanges ?? []).length;
       const chips = [
         statusText ? `<span class="chip">${escapeHtml(statusText)}</span>` : "",
-        ...capture.missingFields.map((field) => `<span class="chip chip-warning">缺失 ${field}</span>`),
+        attentionText ? `<span class="chip chip-warning">${escapeHtml(attentionText)}</span>` : "",
+        ...capture.missingFields.map((field) => `<span class="chip chip-warning">缺失 ${escapeHtml(formatFieldLabel(field))}</span>`),
         ...capture.warnings.map((warning) => `<span class="chip chip-warning">${escapeHtml(warning)}</span>`),
       ].join("");
 
@@ -270,8 +278,8 @@ function renderCaptures(): void {
               <h3>${escapeHtml(capture.companyName || "未命名企业")}</h3>
               <p class="meta">法人：${escapeHtml(capture.legalRepresentative ?? "-")} / 电话：${escapeHtml(capture.phones.join("、") || "-")}</p>
               <p class="meta">成立日期：${escapeHtml(capture.establishmentDate ?? "-")}</p>
-              <p class="meta">邮箱：${escapeHtml(getEmails(capture).join("、") || "-")} / 股东：${escapeHtml((capture.shareholders ?? []).join("、") || "-")}</p>
-              <p class="meta">高级职员：${escapeHtml(formatExecutives(capture.executives) || "-")}</p>
+              <p class="meta">邮箱：${escapeHtml(emailText)} / 股东：${escapeHtml((capture.shareholders ?? []).join("、") || "-")}</p>
+              <p class="meta">高级职员：${escapeHtml(executivesText)}</p>
               ${changeCount > 0 ? `<p class="meta">历史变更：${changeCount} 条（人员任职 ${personnelChangeCount} 条）</p>` : ""}
             </div>
             <button class="icon-button" type="button" data-edit="${escapeHtml(capture.id)}">校正</button>

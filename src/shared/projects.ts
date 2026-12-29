@@ -54,6 +54,7 @@ export interface ProjectAnalysis {
   repeatedRecords: Array<{ companyName: string; batches: number }>;
   fixedCombinations: Array<{ companyNames: string[]; count: number }>;
   timingFacts: ProjectTimingFact[];
+  synchronizedChanges: Array<{ batchId: string; batchName: string; item: string; companyNames: string[]; dates: string[] }>;
   exclusionCount: number;
 }
 
@@ -119,6 +120,7 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
   const frequency = new Map<string, { companyName: string; batches: Set<string>; records: Set<string> }>();
   const comboMap = new Map<string, { companyNames: string[]; count: number }>();
   const timingFacts: ProjectTimingFact[] = [];
+  const synchronizedChanges: ProjectAnalysis["synchronizedChanges"] = [];
 
   for (const batch of project.batches) {
     const names = Array.from(new Set(batch.companyNames.filter(Boolean)));
@@ -143,7 +145,16 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
         continue;
       }
       for (const company of record.result.companies) {
-        for (const change of company.changeRecords ?? []) {
+        const allChanges = [
+          ...(company.changeRecords ?? []),
+          ...(company.shareholderChanges ?? []).map((item) => ({
+            date: item.date,
+            item: item.item,
+            before: item.before,
+            after: item.after,
+          })),
+        ];
+        for (const change of allChanges) {
           const timing = classifyTiming(change.date, batch.procurementDate ?? project.procurementDate);
           if (timing.window !== "outside") {
             timingFacts.push({
@@ -157,6 +168,43 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
               window: timing.window,
             });
           }
+        }
+      }
+    }
+    const batchEvents = batch.recordIds.flatMap((recordId) => {
+      const record = project.records.find((item) => item.id === recordId);
+      if (!record) {
+        return [];
+      }
+      return record.result.companies.flatMap((company) =>
+        [...(company.changeRecords ?? []), ...(company.shareholderChanges ?? [])].map((change) => ({
+          companyName: company.companyName,
+          date: change.date,
+          item: change.item,
+        })),
+      );
+    });
+    for (let left = 0; left < batchEvents.length; left += 1) {
+      for (let right = left + 1; right < batchEvents.length; right += 1) {
+        const firstEvent = batchEvents[left];
+        const secondEvent = batchEvents[right];
+        if (firstEvent.companyName === secondEvent.companyName || firstEvent.item !== secondEvent.item) {
+          continue;
+        }
+        const days = classifyTiming(secondEvent.date, firstEvent.date).days;
+        if (days === null || Math.abs(days) > 31) {
+          continue;
+        }
+        const companyNames = Array.from(new Set([firstEvent.companyName, secondEvent.companyName]));
+        const key = `${batch.id}|${firstEvent.item}|${companyNames.sort().join("|")}`;
+        if (!synchronizedChanges.some((item) => `${item.batchId}|${item.item}|${[...item.companyNames].sort().join("|")}` === key)) {
+          synchronizedChanges.push({
+            batchId: batch.id,
+            batchName: batch.name,
+            item: firstEvent.item,
+            companyNames,
+            dates: [firstEvent.date, secondEvent.date].sort(),
+          });
         }
       }
     }
@@ -178,6 +226,7 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
     repeatedRecords,
     fixedCombinations,
     timingFacts,
+    synchronizedChanges,
     exclusionCount: project.exclusions.length,
   };
 }

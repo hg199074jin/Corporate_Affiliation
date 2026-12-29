@@ -62,4 +62,31 @@ describe("V2 audit projects", () => {
     expect(imported).toEqual(project);
     expect(() => importProjectJson(JSON.stringify({ schemaVersion: "1" }))).toThrow();
   });
+
+  it("reports synchronized changes across companies within 31 days and includes shareholder changes in timing facts", () => {
+    const first = {
+      ...activeCompanyWithTwoPhones,
+      changeRecords: [{ date: "2024-04-10", item: "财务负责人", before: "甲 [退出]", after: "乙 [新增]" }],
+      shareholderChanges: [
+        { date: "2024-04-20", item: "股东出资变更", before: "", after: "", joined: ["丙"], left: ["丁"] },
+      ],
+    };
+    const second = {
+      ...activeCompanyWithMatchingPhone,
+      changeRecords: [{ date: "2024-04-25", item: "财务负责人", before: "戊 [退出]", after: "己 [新增]" }],
+    };
+    const record = makeHistoryRecord(compareCompanies([first, second], 3500), 3501);
+    const project = createEmptyProject({
+      name: "同步变更测试",
+      auditedEntity: "甲方",
+      auditYear: "2024",
+      procurementMatter: "询价",
+      procurementDate: "2024-04-15",
+      now: 100,
+    });
+    const analysis = analyzeProject(addRecordAsBatch(project, record, { now: 200 }));
+
+    expect(analysis.synchronizedChanges.some((item) => item.item === "财务负责人")).toBe(true);
+    expect(analysis.timingFacts.some((fact) => fact.item === "股东出资变更")).toBe(true);
+  });
 });

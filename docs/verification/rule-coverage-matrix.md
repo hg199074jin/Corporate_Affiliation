@@ -38,7 +38,7 @@
 | H03 | 一方当前一方历史 / 历史非同期流动 | historicalOverlap（当前+历史交叉）与 historicalSequential（非重叠）；测试 | ✅ |
 | H04 | 原股东退出/加入/互换/共同历史股东 | extractor 解析股东出资变更 `shareholderChanges`，roleTimeline 重建股东区间并与同名/同期逻辑联动；roleTimeline 单测 | 🟡 退出/加入区间已测；互换/复杂出资文本未全覆盖 |
 | H05 | 采购日前 1/3/6 月关键变更时间窗 | projects.ts classifyTiming/analyzeProject timingFacts；projects.test | 🟡 仅人员/住所 retained 变更；股东/控制等未覆盖 |
-| H06 | 采购后恢复/多企业同步变更 | 未实现同步检测 | ❌ |
+| H06 | 采购后恢复/多企业同步变更 | projects.analyzeProject.synchronizedChanges：同批次不同企业 31 天内同类变更事实；未实现“恢复原状”判定 | 🟡 |
 | H07 | 原企业注销后人员新设/转移/曾用名追踪 | 曾用名字段已提取但未关联追踪 | ❌ |
 | H08 | 采购日回溯：标注当日有效/非同期/仅当前/未知 | EvidenceItem.asOfPurchaseStatus + effectivePeriod；各证据按 current_only/unknown 等写入；项目 timingFacts | 🟡 未对所有证据按采购日精确回溯 |
 | Y01 | 主页电话覆盖优先，按需年报历史值 | 默认采主页电话；年报按需未实现；年报链接元数据已采 | 🟡 |

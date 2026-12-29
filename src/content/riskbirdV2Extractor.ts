@@ -578,18 +578,24 @@ function extractValueByLabel(document: Document, labels: string[]): string {
 }
 
 function stripPersonDecoration(value: string): string {
-  const compact = value.replace(/\s+/g, "");
-  const person = compact.match(/^(.{1,4}?)(?:关联\d+家企业|关联\d+家|[><]|\d+家)/);
-  if (person && !/(公司|企业|合伙|中心|基金|集团)/.test(person[1])) {
-    return person[1];
+  const compact = value
+    .replace(/\s+/g, "")
+    .replace(/(?:作为\d+家.*|关联\d+家企业.*|关联\d+家.*|\d+家.*)$/g, "")
+    .replace(/(?:点击复制|点击|复制|>+)$/g, "")
+    .trim();
+  if (/(公司|企业|合伙|中心|基金|集团|事务所|银行|研究院|合作社)$/.test(compact)) {
+    return compact;
   }
-  return compact;
+  let person = compact;
+  if (/^([\u4e00-\u9fa5])\1/.test(person)) {
+    person = person.slice(1);
+  }
+  return person;
 }
 
 function cleanFieldValue(value: string | null | undefined): string {
   return cleanText(value)
-    .replace(/复制/g, "")
-    .replace(/点击复制/g, "")
+    .replace(/点击复制|点击|复制/g, "")
     .replace(/更多\s*\d*/g, "")
     .trim();
 }

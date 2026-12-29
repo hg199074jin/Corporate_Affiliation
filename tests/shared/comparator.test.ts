@@ -283,4 +283,50 @@ describe("compareCompanies", () => {
     expect(findEvidence(result, "samePersonName")).toBeDefined();
     expect(result.evidence.some((item) => item.kind === "historicalOverlap" || item.kind === "historicalOverlapPossible")).toBe(false);
   });
+
+  it("adds successor context H07 when a cancelled company and a later-established company share a non-overlapping person", () => {
+    const ended = company({
+      id: "company-ended",
+      companyName: "甲退出有限公司",
+      shortName: "甲退出",
+      status: "注销",
+      statusAttention: { kind: "cancellation", date: "2024-03-15", label: "注销", rawText: "注销" },
+      establishmentDate: "2015-01-01",
+      legalRepresentative: "乙",
+      executives: [{ name: "乙", role: "董事" }],
+      phones: ["13800009001"],
+      email: "a@ended-company.cn",
+      emails: ["a@ended-company.cn"],
+      address: "河南省郑州市金水区旧公司路1号",
+      personnelChanges: [
+        { date: "2018-01-01", item: "财务负责人", role: "财务负责人", before: "", after: "甲 [新增]", joined: ["甲"], left: [] },
+        { date: "2019-01-01", item: "财务负责人", role: "财务负责人", before: "甲 [退出]", after: "乙 [新增]", joined: ["乙"], left: ["甲"] },
+      ],
+    });
+    const created = company({
+      id: "company-created",
+      companyName: "乙新设有限公司",
+      shortName: "乙新设",
+      status: "存续",
+      statusAttention: null,
+      establishmentDate: "2024-06-01",
+      legalRepresentative: "丙",
+      executives: [{ name: "甲", role: "监事" }],
+      phones: ["13800009002"],
+      email: "b@new-company.cn",
+      emails: ["b@new-company.cn"],
+      address: "河南省洛阳市涧西区新公司路2号",
+      personnelChanges: [
+        { date: "2024-06-01", item: "主要人员变更", role: "主要人员", before: "", after: "甲 [新增]", joined: ["甲"], left: [] },
+      ],
+    });
+
+    const result = compareCompanies([ended, created], 9001);
+    const hit = findEvidence(result, "historicalSequential");
+
+    expect(hit?.ruleId).toBe("H07");
+    expect(hit?.description).toContain("已于2024-03-15注销");
+    expect(hit?.description).toContain("成立于2024-06-01");
+    expect(hit?.description).toContain("需核实");
+  });
 });

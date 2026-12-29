@@ -318,6 +318,7 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
       const firstSummary = uniqueRoleIntervals(firstIntervals).map(formatRoleInterval).join("；");
       const secondSummary = uniqueRoleIntervals(secondIntervals).map(formatRoleInterval).join("；");
       const name = firstIntervals[0]?.name ?? secondIntervals[0]?.name ?? personKey;
+      const successor = describeSuccessorContext(first.company, second.company);
       evidence.push(
         makeEvidence({
           kind: "historicalSequential",
@@ -328,7 +329,9 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
           matchedValue: name,
           originalValues: [firstSummary, secondSummary],
           normalizedValues: [personKey],
-          description: `${name}曾先后在${getCompanyDisplayName(first.company)}（${firstSummary}）与${getCompanyDisplayName(second.company)}（${secondSummary}）任职/持股，公示任职期间不重叠；如采购发生在历史期间请结合业务发生时点核实`,
+          description: `${name}曾先后在${getCompanyDisplayName(first.company)}（${firstSummary}）与${getCompanyDisplayName(second.company)}（${secondSummary}）任职/持股，公示任职期间不重叠；如采购发生在历史期间请结合业务发生时点核实${successor.hint}`,
+          ruleId: successor.ruleId,
+          riskPriority: successor.ruleId ? "M" : undefined,
         }),
       );
       continue;
@@ -363,6 +366,29 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
   }
 
   return evidence;
+}
+
+function describeSuccessorContext(first: CompanyCapture, second: CompanyCapture): { hint: string; ruleId?: string } {
+  const pairs: Array<{ ended: CompanyCapture; created: CompanyCapture }> = [
+    { ended: first, created: second },
+    { ended: second, created: first },
+  ];
+  for (const pair of pairs) {
+    const attention = pair.ended.statusAttention;
+    if (
+      attention &&
+      (attention.kind === "cancellation" || attention.kind === "revocation") &&
+      attention.date &&
+      pair.created.establishmentDate &&
+      pair.created.establishmentDate > attention.date
+    ) {
+      return {
+        hint: `；${getCompanyDisplayName(pair.ended)}已于${attention.date}${attention.label}，${getCompanyDisplayName(pair.created)}成立于${pair.created.establishmentDate}，存在原企业退出后新设主体/人员承接线索，需核实`,
+        ruleId: "H07",
+      };
+    }
+  }
+  return { hint: "" };
 }
 
 function groupRoleIntervals(intervals: RoleInterval[]): Map<string, RoleInterval[]> {

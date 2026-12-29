@@ -347,6 +347,59 @@ export function analyzePublicEvents(first: CompanyCapture, second: CompanyCaptur
   return dedupeDrafts(drafts);
 }
 
+export function analyzeBusinessScope(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {
+  const firstTokens = scopeTokens(first.businessScope);
+  const secondTokens = scopeTokens(second.businessScope);
+  if (firstTokens.size < 3 || secondTokens.size < 3) {
+    return null;
+  }
+  const intersection = Array.from(firstTokens).filter((token) => secondTokens.has(token));
+  const union = new Set([...firstTokens, ...secondTokens]);
+  const similarity = intersection.length / union.size;
+  if (intersection.length < 2 || similarity < 0.6) {
+    return null;
+  }
+  return {
+    kind: "commonBusinessScope" as EvidenceKind,
+    strength: "suspicious",
+    riskLevel: "low",
+    fieldLabel: "经营范围相似（辅助）",
+    matchedValue: intersection.slice(0, 6).join("、"),
+    originalValues: [first.businessScope ?? "", second.businessScope ?? ""],
+    normalizedValues: [intersection.slice(0, 12).join("|")],
+    description: `两家企业经营范围中的非通用业务文本高度相似（Jaccard ${similarity.toFixed(2)}，共同片段 ${intersection.length} 个、并集 ${union.size} 个）；仅作弱辅助线索，不单独推定关联或违法，需结合采购前是否同步新增及实际经营判断`,
+    ruleId: "T02",
+    riskPriority: "L",
+    evidenceConfidence: "low",
+    relationType: "business_scope_similarity",
+    identityStatus: "text_similarity",
+    asOfPurchaseStatus: "current_only",
+    originalText: intersection.slice(0, 8).join("；"),
+  };
+}
+
+function scopeTokens(scope: string | null | undefined): Set<string> {
+  const generic = [
+    "一般项目",
+    "许可项目",
+    "除依法须经批准的项目外",
+    "凭营业执照依法自主开展经营活动",
+    "依法须经批准的项目",
+    "经相关部门批准后方可开展经营活动",
+    "具体经营项目以相关部门批准文件或许可证件为准",
+  ];
+  const tokens = new Set<string>();
+  for (const raw of (scope ?? "")
+    .normalize("NFKC")
+    .split(/[；;，,。、（）()：:\s]+/)) {
+    const token = raw.trim();
+    if (token.length >= 4 && !generic.some((phrase) => token === phrase || token.includes(phrase))) {
+      tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
 export function buildPairAssessments(companies: CompanyCapture[], evidence: EvidenceItem[]): PairAssessment[] {
   const assessments: PairAssessment[] = [];
   for (let i = 0; i < companies.length; i += 1) {

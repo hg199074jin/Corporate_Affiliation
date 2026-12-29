@@ -89,4 +89,28 @@ describe("V2 audit projects", () => {
     expect(analysis.synchronizedChanges.some((item) => item.item === "财务负责人")).toBe(true);
     expect(analysis.timingFacts.some((fact) => fact.item === "股东出资变更")).toBe(true);
   });
+
+  it("marks fixed supplier combinations appearing in at least three batches", () => {
+    const record = makeHistoryRecord(
+      compareCompanies([activeCompanyWithTwoPhones, activeCompanyWithMatchingPhone], 3600),
+      3601,
+    );
+    const base = createEmptyProject({
+      name: "组合提示",
+      auditedEntity: "甲方",
+      auditYear: "2024",
+      procurementMatter: "批次",
+      procurementDate: "2024-04-15",
+      now: 100,
+    });
+    let project = base;
+    for (let index = 0; index < 3; index += 1) {
+      project = addRecordAsBatch({ ...project, batches: project.batches }, record, { now: 200 + index });
+    }
+    const analysis = analyzeProject(project);
+
+    expect(analysis.fixedCombinations[0].count).toBe(3);
+    expect(analysis.fixedCombinationAlerts).toHaveLength(1);
+    expect(analysis.fixedCombinationAlerts[0].count).toBe(3);
+  });
 });

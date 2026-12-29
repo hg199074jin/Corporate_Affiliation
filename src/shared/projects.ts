@@ -53,6 +53,7 @@ export interface ProjectAnalysis {
   supplierFrequency: Array<{ companyName: string; batches: number; records: number }>;
   repeatedRecords: Array<{ companyName: string; batches: number }>;
   fixedCombinations: Array<{ companyNames: string[]; count: number }>;
+  fixedCombinationAlerts: Array<{ companyNames: string[]; count: number }>;
   timingFacts: ProjectTimingFact[];
   synchronizedChanges: Array<{ batchId: string; batchName: string; item: string; companyNames: string[]; dates: string[] }>;
   exclusionCount: number;
@@ -217,6 +218,7 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
   const fixedCombinations = Array.from(comboMap.values())
     .filter((item) => item.count >= 2)
     .sort((left, right) => right.count - left.count);
+  const fixedCombinationAlerts = fixedCombinations.filter((item) => item.count >= 3);
 
   return {
     projectId: project.id,
@@ -225,6 +227,7 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
     supplierFrequency,
     repeatedRecords,
     fixedCombinations,
+    fixedCombinationAlerts,
     timingFacts,
     synchronizedChanges,
     exclusionCount: project.exclusions.length,

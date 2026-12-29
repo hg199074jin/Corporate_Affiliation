@@ -176,6 +176,7 @@ export interface CompanyCapture {
   creditCode?: string | null;
   companyType?: string | null;
   registeredCapital?: string | null;
+  businessScope?: string | null;
   formerNames?: string[];
   shareholderDetails?: ShareholderDetail[];
   actualControllers?: ActualControllerInfo[];
@@ -232,7 +233,8 @@ export type EvidenceKind =
   | "commonInvestment"
   | "shareholderHistory"
   | "commonBidding"
-  | "commonLicense";
+  | "commonLicense"
+  | "commonBusinessScope";
 
 export interface EvidenceItem {
   id: string;

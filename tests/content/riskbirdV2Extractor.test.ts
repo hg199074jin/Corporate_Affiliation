@@ -8,6 +8,7 @@ describe("riskbird V2 module extraction", () => {
         <tr><th>统一社会信用代码</th><td>91110000TEST00001X复制</td></tr>
         <tr><th>企业类型</th><td>有限责任公司（自然人投资或控股）复制</td></tr>
         <tr><th>注册资本</th><td>1000万元人民币复制</td></tr>
+        <tr><th>经营范围</th><td>一般项目：供应链管理服务；企业管理咨询；市场营销策划复制</td></tr>
         <tr><th>曾用名</th><td>甲公司（曾用名）</td></tr>
         <tr><th>通信地址</th><td>河南省郑州市金水区通信路9号</td></tr>
         <tr><th>经营场所</th><td>河南省郑州市金水区经营路10号</td></tr>
@@ -46,6 +47,7 @@ describe("riskbird V2 module extraction", () => {
     expect(fields.creditCode).toBe("91110000TEST00001X");
     expect(fields.companyType).toContain("有限责任公司");
     expect(fields.registeredCapital).toContain("1000万元");
+    expect(fields.businessScope).toContain("供应链管理服务");
     expect(fields.shareholderDetails).toHaveLength(2);
     expect(fields.shareholderDetails?.[0]).toMatchObject({ name: "张三", entityType: "natural", ratio: 60 });
     expect(fields.shareholderDetails?.[1]).toMatchObject({ name: "某某投资有限公司", entityType: "legal", ratio: 40 });

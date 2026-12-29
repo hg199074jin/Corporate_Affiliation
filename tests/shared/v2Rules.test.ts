@@ -138,4 +138,28 @@ describe("v2 equity, control and public event rules", () => {
     expect(crossField?.ruleId).toBe("A02");
     expect(crossField?.description).toContain("通信地址");
   });
+
+  it("flags highly similar non-generic business scopes as weak T02 evidence", () => {
+    const sharedScope =
+      "一般项目：供应链管理服务；企业管理咨询；市场营销策划；普通货物仓储服务；装卸搬运；国内货物运输代理。（除依法须经批准的项目外，凭营业执照依法自主开展经营活动）";
+    const a = company("companyA", {
+      companyName: "甲供应链有限公司",
+      businessScope: sharedScope,
+      email: "a@scope-a.cn",
+      emails: ["a@scope-a.cn"],
+    });
+    const b = company("companyB", {
+      companyName: "乙物流有限公司",
+      businessScope: sharedScope.replace("国内货物运输代理", "国际货物运输代理"),
+      email: "b@scope-b.cn",
+      emails: ["b@scope-b.cn"],
+    });
+
+    const result = compareCompanies([a, b], 8500);
+    const hit = result.evidence.find((item) => item.kind === "commonBusinessScope");
+
+    expect(hit).toMatchObject({ strength: "suspicious", ruleId: "T02" });
+    expect(hit?.description).toContain("Jaccard");
+    expect(hit?.description).toContain("弱辅助");
+  });
 });

@@ -44,6 +44,8 @@ export function extractRiskbirdV2Fields(
     extractValueByLabel(document, ["统一社会信用代码"]) || pageText.match(/统一社会信用代码[：:\s]*([0-9A-Z]{18})/)?.[1] || null;
   const companyType = extractValueByLabel(document, ["企业类型"]) || null;
   const registeredCapital = extractValueByLabel(document, ["注册资本"]) || null;
+  const businessScope =
+    extractValueByLabel(document, ["经营范围", "经营业务范围", "业务范围"]) || null;
   const formerNameText = extractValueByLabel(document, ["曾用名"]);
   const formerNames = formerNameText && !/^(暂无|无|-)$/.test(formerNameText) ? [formerNameText] : [];
   const communicationAddress = extractValueByLabel(document, ["通信地址"]);
@@ -54,6 +56,7 @@ export function extractRiskbirdV2Fields(
     creditCode,
     companyType,
     registeredCapital,
+    businessScope,
     formerNames,
     shareholderDetails,
     actualControllers,

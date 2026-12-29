@@ -1,3 +1,5 @@
+import type { AuditProject } from "./projects";
+
 export type PersonnelRoleCategory = "法定代表人" | "财务负责人" | "主要人员";
 
 export interface PersonnelChangeRecord {
@@ -15,6 +17,130 @@ export interface ChangeRecord {
   item: string;
   before: string;
   after: string;
+}
+
+export type ShareholderEntityType = "natural" | "legal" | "unknown";
+
+export interface ShareholderDetail {
+  name: string;
+  entityType: ShareholderEntityType;
+  ratio: number | null;
+  ratioText: string | null;
+  subscribedAmount: string | null;
+  subscribedDate: string | null;
+  paidAmount: string | null;
+  paidDate: string | null;
+  benefitRatio: number | null;
+  sourceSection: string;
+}
+
+export interface EquityInvestment {
+  companyName: string;
+  legalRepresentative: string | null;
+  registeredCapital: string | null;
+  establishmentDate: string | null;
+  region: string | null;
+  industry: string | null;
+  directRatio: number | null;
+  totalRatio: number | null;
+  ratioText: string | null;
+}
+
+export interface BranchInfo {
+  name: string;
+  manager: string | null;
+  establishmentDate: string | null;
+  status: string | null;
+}
+
+export interface GroupAffiliation {
+  groupName: string;
+  parentName: string | null;
+  controllerName: string | null;
+  coreMembers: string | null;
+  peripheralMembers: string | null;
+  memberInfo: string | null;
+}
+
+export interface ActualControllerInfo {
+  name: string;
+  kind: string | null;
+  benefitRatio: number | null;
+  votingRatio: number | null;
+  sourceSection: string;
+}
+
+export interface BeneficialOwnerInfo {
+  name: string;
+  benefitType: string | null;
+  benefitRatio: number | null;
+  roleType: string | null;
+  identification: string | null;
+  sourceSection: string;
+}
+
+export interface BeneficialShareholderInfo {
+  name: string;
+  shareholderType: string | null;
+  benefitRatio: number | null;
+  chainText: string | null;
+  sourceSection: string;
+}
+
+export interface BiddingRecord {
+  title: string;
+  role: string | null;
+  tenderer: string | null;
+  announceType: string | null;
+  region: string | null;
+  date: string | null;
+  content: string | null;
+}
+
+export interface AdministrativeLicense {
+  certificateNo: string;
+  name: string | null;
+  content: string | null;
+  authority: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+}
+
+export interface CustomerRecord {
+  customerName: string;
+  status: string | null;
+  cooperationCount: number | null;
+  amount: string | null;
+  date: string | null;
+  source: string | null;
+}
+
+export interface AnnualReportLink {
+  year: number | null;
+  publishDate: string | null;
+  url: string;
+}
+
+export interface AddressRecord {
+  address: string;
+  kind: "registered" | "business" | "communication" | "historical";
+  date: string | null;
+  sourceSection: string;
+}
+
+export interface PartnerInfo {
+  name: string;
+  role: string;
+  ratioText: string | null;
+}
+
+export type CaptureState = "loaded" | "empty" | "missing" | "partial" | "restricted" | "timeout" | "error" | "unknown";
+
+export interface ModuleCaptureStatus {
+  state: CaptureState;
+  expected: number | null;
+  collected: number;
+  note?: string;
 }
 
 export interface CompanyCapture {
@@ -37,6 +163,24 @@ export interface CompanyCapture {
   capturedAt: number;
   missingFields: string[];
   warnings: string[];
+  creditCode?: string | null;
+  companyType?: string | null;
+  registeredCapital?: string | null;
+  formerNames?: string[];
+  shareholderDetails?: ShareholderDetail[];
+  actualControllers?: ActualControllerInfo[];
+  beneficialOwners?: BeneficialOwnerInfo[];
+  beneficialShareholders?: BeneficialShareholderInfo[];
+  outboundInvestments?: EquityInvestment[];
+  branches?: BranchInfo[];
+  groupAffiliations?: GroupAffiliation[];
+  addressRecords?: AddressRecord[];
+  biddingRecords?: BiddingRecord[];
+  administrativeLicenses?: AdministrativeLicense[];
+  customers?: CustomerRecord[];
+  annualReportLinks?: AnnualReportLink[];
+  partners?: PartnerInfo[];
+  moduleStatus?: Record<string, ModuleCaptureStatus>;
 }
 
 export type StatusAttentionKind = "cancellation" | "revocation" | "abnormal" | "moveOut" | "other";
@@ -60,9 +204,25 @@ export type EvidenceKind =
   | "phoneTail"
   | "emailDomain"
   | "addressSimilarity"
+  | "addressExact"
+  | "addressHierarchy"
+  | "historicalAddress"
   | "statusAttention"
   | "historicalOverlap"
-  | "historicalOverlapPossible";
+  | "historicalOverlapPossible"
+  | "historicalSequential"
+  | "equityDirect"
+  | "commonCorporateShareholder"
+  | "commonControl"
+  | "equityPath"
+  | "commonController"
+  | "commonBeneficialOwner"
+  | "branchRelation"
+  | "commonPartner"
+  | "commonInvestment"
+  | "shareholderHistory"
+  | "commonBidding"
+  | "commonLicense";
 
 export interface EvidenceItem {
   id: string;
@@ -77,6 +237,29 @@ export interface EvidenceItem {
   normalizedValues: string[];
   description: string;
   details?: string;
+  ruleId?: string;
+  ruleVersion?: string;
+  identityStatus?: string;
+  evidenceConfidence?: "exact" | "high" | "medium" | "low";
+  relationType?: string;
+  effectivePeriod?: { start: string | null; end: string | null } | null;
+  asOfPurchaseStatus?: "valid" | "possible" | "sequential" | "current_only" | "unknown";
+  sourceRefs?: Array<{ companyId: string; url: string; section: string; capturedAt: number; rawText?: string }>;
+  originalText?: string;
+  riskPriority?: "H" | "M" | "L" | "info" | "dedup";
+  reviewStatus?: "unreviewed" | "confirmed" | "excluded";
+  exclusionReason?: string;
+  centralAddressHint?: boolean;
+}
+
+export interface PairAssessment {
+  companyIds: [string, string];
+  companyNames: [string, string];
+  riskLevel: RiskLevel;
+  strongHits: number;
+  suspiciousHits: number;
+  highAttention: number;
+  evidenceIds: string[];
 }
 
 export interface ComparisonResult {
@@ -89,6 +272,7 @@ export interface ComparisonResult {
   summary: string;
   evidence: EvidenceItem[];
   warnings: string[];
+  pairAssessments?: PairAssessment[];
 }
 
 export interface HistoryRecord {
@@ -184,6 +368,26 @@ export interface ExportExcelMessage {
 
 export type ExportExcelResult = MessageResponse<"export.excel.result", { filename: string; dataUrl: string }>;
 
+export interface ProjectsListMessage {
+  type: "projects.list";
+}
+
+export type ProjectsListResult = MessageResponse<"projects.list.result", { projects: AuditProject[] }>;
+
+export interface ProjectSaveMessage {
+  type: "projects.save";
+  project: AuditProject;
+}
+
+export type ProjectSaveResult = MessageResponse<"projects.save.result", { projects: AuditProject[] }>;
+
+export interface ProjectDeleteMessage {
+  type: "projects.delete";
+  projectId: string;
+}
+
+export type ProjectDeleteResult = MessageResponse<"projects.delete.result", { projects: AuditProject[] }>;
+
 export type ExtensionMessage =
   | CaptureCurrentPageRequest
   | CaptureCurrentPageResult
@@ -202,7 +406,13 @@ export type ExtensionMessage =
   | DetailOpenMessage
   | DetailOpenResult
   | ExportExcelMessage
-  | ExportExcelResult;
+  | ExportExcelResult
+  | ProjectsListMessage
+  | ProjectsListResult
+  | ProjectSaveMessage
+  | ProjectSaveResult
+  | ProjectDeleteMessage
+  | ProjectDeleteResult;
 
 export type ExtensionRequest =
   | CaptureCurrentPageRequest
@@ -213,7 +423,10 @@ export type ExtensionRequest =
   | HistoryListMessage
   | HistoryGetMessage
   | DetailOpenMessage
-  | ExportExcelMessage;
+  | ExportExcelMessage
+  | ProjectsListMessage
+  | ProjectSaveMessage
+  | ProjectDeleteMessage;
 
 export type ExtensionResult =
   | CaptureCurrentPageResult
@@ -224,4 +437,7 @@ export type ExtensionResult =
   | HistoryListResult
   | HistoryGetResult
   | DetailOpenResult
-  | ExportExcelResult;
+  | ExportExcelResult
+  | ProjectsListResult
+  | ProjectSaveResult
+  | ProjectDeleteResult;

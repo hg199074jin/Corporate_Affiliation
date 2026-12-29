@@ -1,6 +1,6 @@
 # 企业关联比对 Chrome 插件
 
-![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-102%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-1.4.0-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
+![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-109%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-2.0.0-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
 
 内部审计人员的 Chrome 浏览器扩展。手动在「风鸟 Riskbird」企业详情页采集多家单位的信息，自动比对法人、联系电话、邮箱、注册地址、主要人员和企业状态，输出风险等级、命中证据、可直接复制的审计结论，以及三表结构的 Excel 底稿。
 
@@ -56,7 +56,7 @@ npm install
 | --- | --- |
 | `npm run dev` | 持续监听构建到 `dist/` |
 | `npm run build` | 一次性生产构建 |
-| `npm test` | 运行 Vitest 单元测试（102 个用例）|
+| `npm test` | 运行 Vitest 单元测试（109 个用例）|
 | `npm run typecheck` | TypeScript 严格类型检查 |
 
 ## 开发提示
@@ -179,3 +179,14 @@ dist/                       # 构建产物（加载扩展时使用）
 - 修改比对规则时，请同步更新 `tests/shared/comparator.test.ts` 与 `tests/shared/conclusion.test.ts`。
 - 修改存储与历史记录时，注意 FIFO 20 条上限与同一比对范围的就地更新逻辑。
 - 完整手工测试清单见 [`docs/manual-test-checklist.md`](docs/manual-test-checklist.md)。
+
+## V2.0 升级开发分支（待审阅）
+
+- 冻结方案：`docs/superpowers/specs/2026-12-29-riskbird-affiliation-v2-frozen.md`
+- 可行性矩阵：`docs/verification/riskbird-field-matrix.md`
+- 77 项规则覆盖矩阵：`docs/verification/rule-coverage-matrix.md`
+- 真实浏览器验收记录：`docs/verification/real-browser-acceptance.md`
+- 开发与测试报告：`docs/V2.0-development-report.md`
+- 变更日志：`CHANGELOG.md`
+
+当前分支为 `feat/riskbird-affiliation-v2`。V2 候选项已在原三表基础上新增「企业对评分」「规则与覆盖」工作表、证据规则元数据、审计项目/批次与本地 JSON 导入导出、关系图谱、地址层级与股权/控制/公共事件规则；部分冻结规则仍为 PARTIAL/未实现，详见覆盖矩阵，须经用户最终验收后才可发布 V2.0，不得将本分支存在视为全部验收通过。

@@ -7,6 +7,8 @@ const SHEET_NAMES = {
   conclusion: "比对结论",
   evidence: "证据明细",
   raw: "原始采集数据",
+  pairs: "企业对评分",
+  coverage: "规则与覆盖",
 } as const;
 
 interface EvidenceFieldDefinition {
@@ -69,6 +71,8 @@ export function buildComparisonWorkbook(result: ComparisonResult): XLSX.WorkBook
     SHEET_NAMES.evidence,
   );
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(buildRawRows(result)), SHEET_NAMES.raw);
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(buildPairRows(result)), SHEET_NAMES.pairs);
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(buildCoverageRows(result)), SHEET_NAMES.coverage);
 
   return workbook;
 }
@@ -82,6 +86,10 @@ function buildConclusionRows(result: ComparisonResult): Array<Record<string, str
       整体判断: result.conclusion,
       风险等级: RISK_LABELS[result.riskLevel],
       命中摘要: result.summary,
+      企业对风险分布:
+        (result.pairAssessments ?? [])
+          .map((item) => `${item.companyNames.join("↔")}：${RISK_LABELS[item.riskLevel]}`)
+          .join("；") || "—",
       高度关注事项: statusAttentionHits
         .map((item) => `${item.companyNames.join("、")}：${item.matchedValue}${item.details ? `（${item.details}）` : ""}`)
         .join("；"),
@@ -101,6 +109,16 @@ function buildEvidenceRows(evidence: EvidenceItem[], companies: CompanyCapture[]
       判断类型: judgmentTypeLabel(item.strength, item.originalValues, index),
       命中说明: item.description,
       来源页面: findSourceUrl(item, index, companies),
+      规则ID: item.ruleId ?? "",
+      规则版本: item.ruleVersion ?? "2.0",
+      风险优先级: item.riskPriority ?? "",
+      证据可信度: item.evidenceConfidence ?? "",
+      身份口径: item.identityStatus ?? "",
+      关系类型: item.relationType ?? "",
+      采购时点状态: item.asOfPurchaseStatus ?? "",
+      原始文本: item.originalText ?? "",
+      人工核查状态: item.reviewStatus ?? "unreviewed",
+      排除原因: item.exclusionReason ?? "",
     })),
   );
 
@@ -144,9 +162,75 @@ function buildRawRows(result: ComparisonResult): Array<Record<string, string | n
     股东名称列表: (company.shareholders ?? []).join("、"),
     主要人员列表: company.executives.map((person) => `${person.name}${person.role ? `（${person.role}）` : ""}`).join("、"),
     历史人员变更: formatPersonnelChanges(company.personnelChanges),
+    保留变更记录: (company.changeRecords ?? [])
+      .map((item) => `${item.date} ${item.item}：${item.before || "-"} → ${item.after || "-"}`)
+      .join("；"),
+    统一社会信用代码: company.creditCode ?? "",
+    企业类型: company.companyType ?? "",
+    注册资本: company.registeredCapital ?? "",
+    股东明细: (company.shareholderDetails ?? [])
+      .map((item) => `${item.name}（${item.entityType}${item.ratioText ? `，${item.ratioText}` : ""}）`)
+      .join("、"),
+    实际控制人: (company.actualControllers ?? []).map((item) => item.name).join("、"),
+    受益所有人: (company.beneficialOwners ?? []).map((item) => item.name).join("、"),
+    受益股东: (company.beneficialShareholders ?? []).map((item) => item.name).join("、"),
+    对外投资明细: (company.outboundInvestments ?? [])
+      .map((item) => `${item.companyName}${item.ratioText ? `（${item.ratioText}）` : ""}`)
+      .join("、"),
+    分支机构: (company.branches ?? []).map((item) => `${item.name}${item.status ? `（${item.status}）` : ""}`).join("、"),
+    所属集团: (company.groupAffiliations ?? []).map((item) => item.groupName).join("、"),
+    招投标记录: (company.biddingRecords ?? []).map((item) => `${item.date ?? ""} ${item.title}`).join("；"),
+    行政许可: (company.administrativeLicenses ?? []).map((item) => `${item.certificateNo} ${item.name ?? ""}`).join("；"),
     URL: company.sourceUrl,
     采集时间: new Date(company.capturedAt).toISOString(),
   }));
+}
+
+function buildPairRows(result: ComparisonResult): Array<Record<string, string | number>> {
+  return (result.pairAssessments ?? []).map((item) => ({
+    企业A: item.companyNames[0],
+    企业B: item.companyNames[1],
+    风险等级: RISK_LABELS[item.riskLevel],
+    强命中数: item.strongHits,
+    疑似命中数: item.suspiciousHits,
+    高关注数: item.highAttention,
+    证据数量: item.evidenceIds.length,
+    证据编号列表: item.evidenceIds.join("；"),
+  }));
+}
+
+function buildCoverageRows(result: ComparisonResult): Array<Record<string, string | number>> {
+  const rows: Array<Record<string, string | number>> = [];
+  for (const company of result.companies) {
+    for (const [moduleName, status] of Object.entries(company.moduleStatus ?? {})) {
+      rows.push({
+        企业名称: company.companyName,
+        模块: moduleName,
+        状态: status.state,
+        预计条数: status.expected ?? "",
+        已采条数: status.collected,
+        缺失字段: (company.missingFields ?? []).join("、"),
+        告警: (company.warnings ?? []).join("；"),
+        备注: status.note ?? "",
+      });
+    }
+    if (!company.moduleStatus || Object.keys(company.moduleStatus).length === 0) {
+      rows.push({
+        企业名称: company.companyName,
+        模块: "整体",
+        状态: "unknown",
+        预计条数: "",
+        已采条数: "",
+        缺失字段: (company.missingFields ?? []).join("、"),
+        告警: (company.warnings ?? []).join("；"),
+        备注: "旧采集数据或未提供模块状态",
+      });
+    }
+  }
+  for (const warning of result.warnings ?? []) {
+    rows.push({ 企业名称: "比对范围", 模块: "warning", 状态: "warn", 预计条数: "", 已采条数: "", 缺失字段: "", 告警: warning, 备注: "" });
+  }
+  return rows;
 }
 
 function findSourceUrl(item: EvidenceItem, index: number, companies: CompanyCapture[]): string {

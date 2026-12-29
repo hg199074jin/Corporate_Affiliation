@@ -1,0 +1,96 @@
+import { compareCompanies } from "../../src/shared/comparator";
+import { compareAddresses, isCentralizedAddress, parseAddress } from "../../src/shared/address";
+import type { CompanyCapture } from "../../src/shared/types";
+import { unrelatedCompany } from "../fixtures/companyData";
+
+function company(id: string, overrides: Partial<CompanyCapture>): CompanyCapture {
+  return {
+    ...unrelatedCompany,
+    id,
+    companyName: overrides.companyName ?? id,
+    shortName: overrides.shortName ?? id,
+    legalRepresentative: `法人${id}`,
+    executives: [],
+    shareholders: [],
+    personnelChanges: [],
+    changeRecords: [],
+    address: `河南省${id}市${id}路1号`,
+    phones: [`1380000${id.slice(-4).padStart(4, "0")}`],
+    email: `${id}@example.cn`,
+    emails: [`${id}@example.cn`],
+    ...overrides,
+  };
+}
+
+describe("address hierarchy", () => {
+  it("distinguishes exact, hierarchy, weak and conflicting addresses", () => {
+    const exactA = parseAddress("河南省郑州市金水区花园路88号1号楼2单元301室");
+    const exactB = parseAddress("河南省郑州市金水区花园路88号1号楼2单元301室");
+    const differentRoom = parseAddress("河南省郑州市金水区花园路88号1号楼2单元302室");
+    const differentStreet = parseAddress("河南省郑州市金水区农业路88号1号楼2单元301室");
+    const differentCity = parseAddress("河南省洛阳市金水区花园路88号1号楼2单元301室");
+
+    expect(compareAddresses(exactA, exactB).level).toBe("exact");
+    expect(compareAddresses(exactA, differentRoom).level).toBe("hierarchy");
+    expect(compareAddresses(exactA, differentStreet).level).toBe("none");
+    expect(compareAddresses(exactA, differentCity).level).toBe("none");
+    expect(isCentralizedAddress("河南省郑州市某集群注册托管地址")).toBe(true);
+  });
+});
+
+describe("v2 equity, control and public event rules", () => {
+  it("emits direct holding, common investment, common controller and public event evidence with rule ids", () => {
+    const first = company("companyA", {
+      companyName: "甲供应链有限公司",
+      shortName: "甲供应链",
+      shareholderDetails: [
+        { name: "乙商贸有限公司", entityType: "legal", ratio: 60, ratioText: "60.00%", subscribedAmount: "60万元", subscribedDate: null, paidAmount: null, paidDate: null, benefitRatio: 60, sourceSection: "股东信息" },
+      ],
+      outboundInvestments: [
+        { companyName: "共同投资有限公司", legalRepresentative: "某代表", registeredCapital: "100万元", establishmentDate: "2020-01-01", region: "河南", industry: "商务服务", directRatio: 10, totalRatio: 10, ratioText: "10%" },
+      ],
+      actualControllers: [{ name: "张三", kind: "自然人", benefitRatio: 60, votingRatio: 60, sourceSection: "实际控制人" }],
+      biddingRecords: [{ title: "某采购项目中标公告", role: "候选人", tenderer: "某采购人", announceType: "中标公告", region: "河南", date: "2024-04-20", content: "详情" }],
+      administrativeLicenses: [{ certificateNo: "LIC-001", name: "某许可证", content: "许可内容", authority: "某机关", validFrom: "2020-01-01", validTo: "2030-01-01" }],
+    });
+    const second = company("companyB", {
+      companyName: "乙商贸有限公司",
+      shortName: "乙商贸",
+      outboundInvestments: [
+        { companyName: "共同投资有限公司", legalRepresentative: "某代表", registeredCapital: "100万元", establishmentDate: "2020-01-01", region: "河南", industry: "商务服务", directRatio: 20, totalRatio: 20, ratioText: "20%" },
+      ],
+      actualControllers: [{ name: "张三", kind: "自然人", benefitRatio: 55, votingRatio: 55, sourceSection: "实际控制人" }],
+      biddingRecords: [{ title: "某采购项目中标公告", role: "候选人", tenderer: "某采购人", announceType: "中标公告", region: "河南", date: "2024-04-20", content: "详情" }],
+      administrativeLicenses: [{ certificateNo: "LIC-001", name: "某许可证", content: "许可内容", authority: "某机关", validFrom: "2020-01-01", validTo: "2030-01-01" }],
+    });
+
+    const result = compareCompanies([first, second], 5000);
+    expect(result.evidence.find((item) => item.kind === "equityDirect")?.ruleId).toBe("E01");
+    expect(result.evidence.find((item) => item.kind === "commonInvestment")?.ruleId).toBe("E10");
+    expect(result.evidence.find((item) => item.kind === "commonController")?.ruleId).toBe("E06");
+    expect(result.evidence.find((item) => item.kind === "commonBidding")?.ruleId).toBe("B01");
+    expect(result.evidence.find((item) => item.kind === "commonLicense")?.ruleId).toBe("B06");
+    expect(result.pairAssessments).toHaveLength(1);
+    expect(result.pairAssessments?.[0].riskLevel).not.toBe("none");
+    expect(result.evidence.every((item) => item.ruleVersion === "2.0" && item.sourceRefs?.length)).toBe(true);
+  });
+
+  it("calculates per-pair risk independently instead of aggregating unrelated pairs", () => {
+    const first = company("companyA", { companyName: "甲公司", phones: ["13800004001"] });
+    const second = company("companyB", { companyName: "乙公司", phones: ["13800004001"] });
+    const third = company("companyC", {
+      companyName: "丙公司",
+      phones: ["13800004003"],
+      email: "c@third-domain.cn",
+      emails: ["c@third-domain.cn"],
+      address: "广东省深圳市南山区科技路9号",
+    });
+
+    const result = compareCompanies([first, second, third], 6000);
+    const pairAB = result.pairAssessments?.find((pair) => pair.companyIds.includes("companyA") && pair.companyIds.includes("companyB"));
+    const pairAC = result.pairAssessments?.find((pair) => pair.companyIds.includes("companyA") && pair.companyIds.includes("companyC"));
+
+    expect(pairAB?.riskLevel).toBe("medium");
+    expect(pairAC?.riskLevel).toBe("none");
+  });
+});

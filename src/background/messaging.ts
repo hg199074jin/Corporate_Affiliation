@@ -1,5 +1,5 @@
 import { addCapture, clearCaptures, generateComparison, getCurrentState, openDetail } from "./session";
-import { readHistory } from "./storage";
+import { readHistory, readProjects, writeProjects } from "./storage";
 import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
 import type { CaptureCurrentPageResult, ExtensionRequest, ExtensionResult } from "../shared/types";
 
@@ -68,6 +68,26 @@ export async function handleExtensionMessage(message: ExtensionRequest): Promise
           dataUrl: `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${base64}`,
         },
       };
+    }
+
+    case "projects.list": {
+      return { type: "projects.list.result", ok: true, data: { projects: await readProjects() } };
+    }
+
+    case "projects.save": {
+      const projects = await readProjects();
+      const nextProjects = [...projects.filter((item) => item.id !== message.project.id), message.project].sort(
+        (left, right) => right.updatedAt - left.updatedAt,
+      );
+      await writeProjects(nextProjects);
+      return { type: "projects.save.result", ok: true, data: { projects: nextProjects } };
+    }
+
+    case "projects.delete": {
+      const projects = await readProjects();
+      const nextProjects = projects.filter((item) => item.id !== message.projectId);
+      await writeProjects(nextProjects);
+      return { type: "projects.delete.result", ok: true, data: { projects: nextProjects } };
     }
 
     default:

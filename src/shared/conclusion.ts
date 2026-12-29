@@ -6,6 +6,9 @@ const PERSON_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
   "legalRepresentative",
   "samePersonName",
   "historicalOverlap",
+  "commonController",
+  "commonBeneficialOwner",
+  "commonControl",
 ]);
 const CONTACT_OR_ADDRESS_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
   "exactPhone",
@@ -13,6 +16,28 @@ const CONTACT_OR_ADDRESS_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
   "exactEmail",
   "emailDomain",
   "addressSimilarity",
+  "addressExact",
+  "addressHierarchy",
+  "historicalAddress",
+]);
+
+const PAIR_SPECIFIC_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
+  "historicalOverlap",
+  "historicalOverlapPossible",
+  "historicalSequential",
+  "addressExact",
+  "addressHierarchy",
+  "historicalAddress",
+  "equityDirect",
+  "commonCorporateShareholder",
+  "commonControl",
+  "commonController",
+  "commonBeneficialOwner",
+  "branchRelation",
+  "commonPartner",
+  "commonInvestment",
+  "commonBidding",
+  "commonLicense",
 ]);
 
 export interface BuiltConclusion {
@@ -89,7 +114,7 @@ function buildEvidenceFactSentences(evidence: EvidenceItem[], companies: Company
 
   for (const item of evidence) {
     const key =
-      item.kind === "historicalOverlap" || item.kind === "historicalOverlapPossible"
+      PAIR_SPECIFIC_KINDS.has(item.kind)
         ? `${item.kind}:${item.matchedValue}:${item.companyIds.join("-")}`
         : `${item.kind}:${item.matchedValue}`;
     const existing = facts.get(key);
@@ -143,7 +168,7 @@ function formatEvidenceFact(fact: EvidenceFact, companies: CompanyCapture[]): st
     case "historicalOverlapPossible":
       return `${fact.fieldLabel}：${fact.description}`;
     default:
-      return `${fact.fieldLabel}：${scope}${fact.description}`;
+      return `${fact.fieldLabel}：${fact.description}`;
   }
 }
 

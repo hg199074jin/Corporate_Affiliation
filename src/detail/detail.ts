@@ -1,6 +1,7 @@
 import "./detail.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
 import { escapeHtml, formatDateTime, formatPersonnelChange, formatPersonnelChanges, getEmails, truncate } from "../shared/format";
+import { buildRelationGraph } from "../shared/graph";
 import { RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
 import type {
   ComparisonResult,
@@ -29,6 +30,7 @@ interface DetailElements {
   companyList: HTMLElement;
   evidenceTable: HTMLElement;
   rawTable: HTMLElement;
+  relationGraph: HTMLElement;
 }
 
 const elements: DetailElements = {
@@ -48,6 +50,7 @@ const elements: DetailElements = {
   companyList: getElement<HTMLElement>("company-list"),
   evidenceTable: getElement<HTMLElement>("evidence-table"),
   rawTable: getElement<HTMLElement>("raw-table"),
+  relationGraph: getElement<HTMLElement>("relation-graph"),
 };
 
 let currentRecord: HistoryRecord | null = null;
@@ -102,6 +105,54 @@ function renderRecord(record: HistoryRecord): void {
   elements.companyList.innerHTML = result.companies.map(renderCompanyCard).join("");
   elements.evidenceTable.innerHTML = renderEvidenceTable(result.evidence);
   elements.rawTable.innerHTML = renderRawTable(result.companies);
+  renderRelationGraph(result);
+}
+
+function renderRelationGraph(result: ComparisonResult): void {
+  const graph = buildRelationGraph(result);
+  if (graph.edges.length === 0) {
+    elements.relationGraph.innerHTML = '<p class="meta">当前没有可可视化的关联证据。</p>';
+    return;
+  }
+  const width = 860;
+  const companyNodes = graph.nodes.filter((node) => node.type === "company");
+  const otherNodes = graph.nodes.filter((node) => node.type !== "company");
+  const height = Math.max(220, (Math.max(companyNodes.length, otherNodes.length) + 1) * 52);
+  const positions = new Map<string, { x: number; y: number }>();
+  companyNodes.forEach((node, index) => positions.set(node.id, { x: 130, y: 50 + index * 52 }));
+  otherNodes.forEach((node, index) => positions.set(node.id, { x: 640, y: 50 + index * 52 }));
+  const lines = graph.edges
+    .map((edge) => {
+      const from = positions.get(edge.source);
+      const to = positions.get(edge.target);
+      if (!from || !to) {
+        return "";
+      }
+      const color = edge.strength === "strong" ? "#b42318" : edge.strength === "suspicious" ? "#b54708" : "#475467";
+      const dash = edge.strength === "strong" ? "" : ' stroke-dasharray="5 4"';
+      return `<line x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" stroke="${color}" stroke-width="1.6"${dash}><title>${escapeHtml(edge.description)}</title></line>`;
+    })
+    .join("");
+  const nodeSvg = graph.nodes
+    .map((node) => {
+      const pos = positions.get(node.id);
+      if (!pos) {
+        return "";
+      }
+      const fill = node.type === "company" ? "#e8f1fb" : node.type === "person" ? "#fff3d6" : node.type === "address" ? "#e9f7ef" : "#f4eefe";
+      return `<g><title>${escapeHtml(`${node.label}【${node.type}】`)}</title><circle cx="${pos.x}" cy="${pos.y}" r="8" fill="${fill}" stroke="#475467"/><text x="${pos.x + 14}" y="${pos.y + 4}" font-size="12" fill="#172033">${escapeHtml(truncate(node.label, 24))}</text></g>`;
+    })
+    .join("");
+  const edgeLabels = graph.edges
+    .slice(0, 12)
+    .map((edge) => `<li>${escapeHtml(edge.label)}（${escapeHtml(edge.strength)}）：${escapeHtml(truncate(edge.description, 120))}</li>`)
+    .join("");
+  elements.relationGraph.innerHTML = `
+    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="企业关联关系图谱" class="graph-svg">
+      ${lines}${nodeSvg}
+    </svg>
+    <ul class="graph-legend">${edgeLabels}</ul>
+  `;
 }
 
 function showEmptyState(message: string): void {

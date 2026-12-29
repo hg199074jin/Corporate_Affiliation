@@ -24,7 +24,7 @@ describe("Excel export", () => {
   it("builds workbook with audit workpaper sheets", () => {
     const workbook = buildComparisonWorkbook(result);
 
-    expect(workbook.SheetNames).toEqual(["比对结论", "证据明细", "原始采集数据"]);
+    expect(workbook.SheetNames).toEqual(["比对结论", "证据明细", "原始采集数据", "企业对评分", "规则与覆盖"]);
   });
 
   it("aligns 比对结论 fields with the spec", () => {

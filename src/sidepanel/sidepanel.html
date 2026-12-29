@@ -70,6 +70,29 @@
         <div id="history-list" class="history-list"></div>
       </section>
 
+      <section class="section-block project-section">
+        <div class="section-heading">
+          <h2>审计项目与批次</h2>
+          <span id="project-count" class="muted">0 个项目</span>
+        </div>
+        <div class="project-form">
+          <input id="project-name" type="text" placeholder="项目名称" />
+          <input id="audited-entity" type="text" placeholder="被审计单位" />
+          <input id="audit-year" type="text" placeholder="年度" />
+          <input id="procurement-matter" type="text" placeholder="采购事项 / 批次名称" />
+          <input id="procurement-date" type="date" title="采购日期" />
+        </div>
+        <div class="project-actions">
+          <button id="project-save-batch" class="button" type="button">保存到项目/新增批次</button>
+          <button id="project-export" class="button" type="button">导出项目 JSON</button>
+          <label class="button file-button">导入项目 JSON<input id="project-import" type="file" accept=".json" /></label>
+        </div>
+        <select id="project-select" class="project-select" aria-label="选择已保存项目">
+          <option value="">选择已保存项目</option>
+        </select>
+        <div id="project-analysis" class="project-analysis muted"></div>
+      </section>
+
       <footer class="footer-actions">
         <button id="open-detail" class="button" type="button">打开明细页</button>
         <button id="copy-conclusion" class="button" type="button">复制结论</button>

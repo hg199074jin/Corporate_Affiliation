@@ -1,0 +1,442 @@
+import { compareAddresses, coreDetail, parseAddress } from "./address";
+import type {
+  CompanyCapture,
+  EvidenceItem,
+  EvidenceKind,
+  EvidenceStrength,
+  PairAssessment,
+  RiskLevel,
+} from "./types";
+
+export interface RuleEvidenceDraft {
+  kind: EvidenceKind;
+  strength: EvidenceStrength;
+  riskLevel: RiskLevel;
+  fieldLabel: string;
+  matchedValue: string;
+  originalValues: string[];
+  normalizedValues: string[];
+  description: string;
+  ruleId?: string;
+  riskPriority?: "H" | "M" | "L" | "info" | "dedup";
+  identityStatus?: string;
+  evidenceConfidence?: "exact" | "high" | "medium" | "low";
+  relationType?: string;
+  effectivePeriod?: { start: string | null; end: string | null } | null;
+  asOfPurchaseStatus?: "valid" | "possible" | "sequential" | "current_only" | "unknown";
+  originalText?: string;
+}
+
+const CONTACT_OR_ADDRESS_KINDS: ReadonlySet<EvidenceKind> = new Set([
+  "exactPhone",
+  "phoneTail",
+  "exactEmail",
+  "emailDomain",
+  "addressSimilarity",
+  "addressExact",
+  "addressHierarchy",
+  "historicalAddress",
+]);
+const PERSON_STRONG_KINDS: ReadonlySet<EvidenceKind> = new Set([
+  "legalRepresentative",
+  "samePersonName",
+  "historicalOverlap",
+  "commonController",
+  "commonBeneficialOwner",
+  "commonControl",
+]);
+
+export function analyzeCurrentAddressDraft(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {
+  const left = parseAddress(first.address);
+  const right = parseAddress(second.address);
+  const match = compareAddresses(left, right);
+  if (match.level !== "exact") {
+    return null;
+  }
+  const centralized = left.isCentralized || right.isCentralized;
+  const normalized = coreDetail(left);
+  return {
+    kind: "addressExact",
+    strength: centralized ? "suspicious" : "strong",
+    riskLevel: centralized ? "low" : "high",
+    fieldLabel: "注册地址",
+    matchedValue: normalized || left.normalized,
+    originalValues: [first.address ?? "", second.address ?? ""],
+    normalizedValues: [normalized],
+    description: centralized
+      ? `两家企业注册地址一致（${normalized}），可能为集中注册/托管/园区地址，建议核实实际经营场所`
+      : `两家企业注册地址精确一致（${normalized}）`,
+    ruleId: "A01",
+    riskPriority: centralized ? "M" : "H",
+    evidenceConfidence: "exact",
+    relationType: "same_registered_address",
+    identityStatus: "address_exact",
+    asOfPurchaseStatus: "current_only",
+    originalText: `${first.address ?? ""} / ${second.address ?? ""}`,
+  };
+}
+
+export function analyzeHistoricalAddresses(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft[] {
+  const drafts: RuleEvidenceDraft[] = [];
+  const leftRecords = first.addressRecords ?? [];
+  const rightRecords = second.addressRecords ?? [];
+  for (const left of leftRecords) {
+    for (const right of rightRecords) {
+      if (left.kind === "registered" && right.kind === "registered") {
+        continue;
+      }
+      const match = compareAddresses(parseAddress(left.address), parseAddress(right.address));
+      if (match.level !== "exact" && match.level !== "hierarchy") {
+        continue;
+      }
+      const centralized = parseAddress(left.address).isCentralized || parseAddress(right.address).isCentralized;
+      drafts.push({
+        kind: "historicalAddress",
+        strength: match.level === "exact" && !centralized ? "suspicious" : "suspicious",
+        riskLevel: "low",
+        fieldLabel: "历史地址",
+        matchedValue: `${left.address} ↔ ${right.address}`,
+        originalValues: [left.address, right.address],
+        normalizedValues: [match.level],
+        description: `历史地址匹配（${match.reason}）：${first.shortName || first.companyName}「${left.address}」（${left.date ?? "当前"}，${left.sourceSection}）与${second.shortName || second.companyName}「${right.address}」（${right.date ?? "当前"}，${right.sourceSection}），请按时间核对实际经营/注册地址`,
+        ruleId: "A04",
+        riskPriority: centralized ? "L" : "M",
+        evidenceConfidence: match.level === "exact" ? "high" : "medium",
+        relationType: "historical_address_match",
+        effectivePeriod: null,
+        asOfPurchaseStatus: "unknown",
+        originalText: `${left.date ?? "当前"}：${left.address} / ${right.date ?? "当前"}：${right.address}`,
+      });
+    }
+  }
+  return dedupeDrafts(drafts);
+}
+
+export function analyzeEquityAndControl(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft[] {
+  const drafts: RuleEvidenceDraft[] = [];
+  const firstName = compactName(first.companyName);
+  const secondName = compactName(second.companyName);
+  const firstLegalHolders = new Map<string, string>();
+  const secondLegalHolders = new Map<string, string>();
+
+  for (const holder of first.shareholderDetails ?? []) {
+    if (holder.entityType === "legal") {
+      firstLegalHolders.set(compactName(holder.name), holder.ratioText || holder.ratio?.toString() || "");
+    }
+  }
+  for (const holder of second.shareholderDetails ?? []) {
+    if (holder.entityType === "legal") {
+      secondLegalHolders.set(compactName(holder.name), holder.ratioText || holder.ratio?.toString() || "");
+    }
+  }
+
+  const firstDirect = new Map((first.outboundInvestments ?? []).map((item) => [compactName(item.companyName), item]));
+  const secondDirect = new Map((second.outboundInvestments ?? []).map((item) => [compactName(item.companyName), item]));
+
+  if (firstLegalHolders.has(secondName)) {
+    drafts.push(equityDraft(first, second, "E01", `股东层面直接持股：${second.companyName}是${first.companyName}的股东（${firstLegalHolders.get(secondName) || "比例未披露"}）`, second.companyName, `${second.companyName} → ${first.companyName}`, "direct_shareholding"));
+  }
+  if (secondLegalHolders.has(firstName)) {
+    drafts.push(equityDraft(first, second, "E01", `股东层面直接持股：${first.companyName}是${second.companyName}的股东（${secondLegalHolders.get(firstName) || "比例未披露"}）`, first.companyName, `${first.companyName} → ${second.companyName}`, "direct_shareholding"));
+  }
+  const firstHoldsSecond = firstDirect.get(secondName);
+  if (firstHoldsSecond) {
+    drafts.push(equityDraft(first, second, "E01", `对外投资直接持股：${first.companyName}直接投资${second.companyName}（${firstHoldsSecond.ratioText || "比例未披露"}）`, second.companyName, `${first.companyName} → ${second.companyName}（${firstHoldsSecond.ratioText ?? "比例未披露"}）`, "direct_investment"));
+  }
+  const secondHoldsFirst = secondDirect.get(firstName);
+  if (secondHoldsFirst) {
+    drafts.push(equityDraft(first, second, "E01", `对外投资直接持股：${second.companyName}直接投资${first.companyName}（${secondHoldsFirst.ratioText || "比例未披露"}）`, first.companyName, `${second.companyName} → ${first.companyName}（${secondHoldsFirst.ratioText ?? "比例未披露"}）`, "direct_investment"));
+  }
+
+  for (const [holderName, firstRatio] of firstLegalHolders) {
+    const secondRatio = secondLegalHolders.get(holderName);
+    if (secondRatio === undefined || holderName === firstName || holderName === secondName) {
+      continue;
+    }
+    const display = (first.shareholderDetails ?? []).find((item) => compactName(item.name) === holderName)?.name ?? holderName;
+    const firstNumeric = (first.shareholderDetails ?? []).find((item) => compactName(item.name) === holderName)?.ratio ?? null;
+    const secondNumeric = (second.shareholderDetails ?? []).find((item) => compactName(item.name) === holderName)?.ratio ?? null;
+    const commonControlling = (firstNumeric ?? 0) >= 50 && (secondNumeric ?? 0) >= 50;
+    drafts.push({
+      kind: commonControlling ? "commonControl" : "commonCorporateShareholder",
+      strength: commonControlling ? "strong" : "suspicious",
+      riskLevel: commonControlling ? "high" : "low",
+      fieldLabel: commonControlling ? "共同控股股东" : "共同法人股东",
+      matchedValue: display,
+      originalValues: [`${display}（${firstRatio || "比例未披露"}）`, `${display}（${secondRatio || "比例未披露"}）`],
+      normalizedValues: [holderName],
+      description: commonControlling
+        ? `两家企业存在同一控股法人股东：${display}（${firstRatio || "比例未披露"} / ${secondRatio || "比例未披露"}，以页面披露比例为准）`
+        : `两家企业存在共同法人股东：${display}（${firstRatio || "比例未披露"} / ${secondRatio || "比例未披露"}）；共同小股东不当然构成控制或违法`,
+      ruleId: commonControlling ? "E04" : "E03",
+      riskPriority: commonControlling ? "H" : "M",
+      evidenceConfidence: "high",
+      relationType: commonControlling ? "common_controlling_shareholder" : "common_corporate_shareholder",
+      identityStatus: "legal_entity_name",
+      asOfPurchaseStatus: "current_only",
+      originalText: `${display}：${firstRatio} / ${secondRatio}`,
+    });
+  }
+
+  for (const [companyName, investment] of firstDirect) {
+    if (companyName === secondName) {
+      continue;
+    }
+    if (secondDirect.has(companyName)) {
+      const other = secondDirect.get(companyName)!;
+      drafts.push({
+        kind: "commonInvestment",
+        strength: "suspicious",
+        riskLevel: "low",
+        fieldLabel: "共同对外投资",
+        matchedValue: investment.companyName,
+        originalValues: [`${first.companyName}→${investment.companyName}（${investment.ratioText ?? "比例未披露"}）`, `${second.companyName}→${other.companyName}（${other.ratioText ?? "比例未披露"}）`],
+        normalizedValues: [companyName],
+        description: `两家企业共同对外投资第三方企业：${investment.companyName}（${first.companyName}：${investment.ratioText ?? "比例未披露"}；${second.companyName}：${other.ratioText ?? "比例未披露"}）；仅为共同投资线索，不当然构成共同控制`,
+        ruleId: "E10",
+        riskPriority: "M",
+        evidenceConfidence: "high",
+        relationType: "common_outbound_investment",
+        asOfPurchaseStatus: "current_only",
+        originalText: `${investment.companyName}：${investment.ratioText ?? ""} / ${other.ratioText ?? ""}`,
+      });
+    }
+  }
+
+  const groupFirst = first.groupAffiliations ?? [];
+  const groupSecond = second.groupAffiliations ?? [];
+  for (const left of groupFirst) {
+    for (const right of groupSecond) {
+      if (left.groupName && right.groupName && compactName(left.groupName) === compactName(right.groupName)) {
+        drafts.push(equityDraft(first, second, "E04", `两家企业同属集团：${left.groupName}（母公司：${left.parentName ?? "-"} / ${right.parentName ?? "-"}）`, left.groupName, `同集团：${left.groupName}`, "same_group"));
+      }
+    }
+  }
+
+  const controllerMapFirst = controllerMap(first);
+  const controllerMapSecond = controllerMap(second);
+  for (const [name, firstEntry] of controllerMapFirst) {
+    const secondEntry = controllerMapSecond.get(name);
+    if (!secondEntry) {
+      continue;
+    }
+    const hasExplicitController = firstEntry.hasController || secondEntry.hasController;
+    drafts.push({
+      kind: hasExplicitController ? "commonController" : "commonBeneficialOwner",
+      strength: hasExplicitController ? "strong" : "suspicious",
+      riskLevel: hasExplicitController ? "high" : "low",
+      fieldLabel: hasExplicitController ? "共同实际控制人/受益所有人" : "共同受益所有人",
+      matchedValue: firstEntry.name,
+      originalValues: [firstEntry.roles.join("、"), secondEntry.roles.join("、")],
+      normalizedValues: [name],
+      description: `两家企业存在相同的${hasExplicitController ? "实际控制人/受益所有人" : "受益所有人"}：${firstEntry.name}（${firstEntry.roles.join("、")} / ${secondEntry.roles.join("、")}），以页面披露为准，不等同于违法认定`,
+      ruleId: hasExplicitController ? "E06" : "E07",
+      riskPriority: hasExplicitController ? "H" : "M",
+      evidenceConfidence: "high",
+      relationType: hasExplicitController ? "common_actual_controller" : "common_beneficial_owner",
+      asOfPurchaseStatus: "current_only",
+      originalText: `${firstEntry.roles.join("、")} / ${secondEntry.roles.join("、")}`,
+    });
+  }
+
+  for (const branch of first.branches ?? []) {
+    if (compactName(branch.name) === secondName) {
+      drafts.push(equityDraft(first, second, "E08", `${branch.name}是${first.companyName}的分支机构（状态：${branch.status ?? "未披露"}）`, branch.name, `${first.companyName} → 分支机构 ${branch.name}`, "branch_relation"));
+    }
+  }
+  for (const branch of second.branches ?? []) {
+    if (compactName(branch.name) === firstName) {
+      drafts.push(equityDraft(first, second, "E08", `${branch.name}是${second.companyName}的分支机构（状态：${branch.status ?? "未披露"}）`, branch.name, `${second.companyName} → 分支机构 ${branch.name}`, "branch_relation"));
+    }
+  }
+
+  const firstPartners = new Map((first.partners ?? []).map((item) => [compactName(item.name), item]));
+  for (const partner of second.partners ?? []) {
+    const key = compactName(partner.name);
+    const other = firstPartners.get(key);
+    if (!other) {
+      continue;
+    }
+    drafts.push({
+      kind: "commonPartner",
+      strength: "suspicious",
+      riskLevel: "low",
+      fieldLabel: "共同合伙人",
+      matchedValue: partner.name,
+      originalValues: [`${other.role}${other.ratioText ? `（${other.ratioText}）` : ""}`, `${partner.role}${partner.ratioText ? `（${partner.ratioText}）` : ""}`],
+      normalizedValues: [key],
+      description: `两家企业存在共同合伙人/执行事务合伙人：${partner.name}（${other.role} / ${partner.role}）；仅作关系线索，同一 GP 不当然构成共同控制`,
+      ruleId: "E11",
+      riskPriority: "M",
+      evidenceConfidence: "medium",
+      relationType: "common_partner",
+      asOfPurchaseStatus: "current_only",
+      originalText: `${other.role} / ${partner.role}`,
+    });
+  }
+
+  return dedupeDrafts(drafts);
+}
+
+export function analyzePublicEvents(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft[] {
+  const drafts: RuleEvidenceDraft[] = [];
+  const firstBids = new Map(
+    (first.biddingRecords ?? []).map((item) => [compactName(`${item.title}|${item.tenderer ?? ""}|${item.date ?? ""}`), item]),
+  );
+  for (const bid of second.biddingRecords ?? []) {
+    const key = compactName(`${bid.title}|${bid.tenderer ?? ""}|${bid.date ?? ""}`);
+    const other = firstBids.get(key);
+    if (!other) {
+      continue;
+    }
+    drafts.push({
+      kind: "commonBidding",
+      strength: "suspicious",
+      riskLevel: "low",
+      fieldLabel: "共同招投标记录",
+      matchedValue: bid.title,
+      originalValues: [`${other.role ?? "角色未披露"}（${other.date ?? "日期未披露"}）`, `${bid.role ?? "角色未披露"}（${bid.date ?? "日期未披露"}）`],
+      normalizedValues: [key],
+      description: `两家企业出现在同一公开招投标公告：${bid.title}（招标方：${bid.tenderer ?? "未披露"}，公告日期：${bid.date ?? "未披露"}，角色：${other.role ?? "-"}/${bid.role ?? "-"}）；仅表明共同参与公开项目，不推定为串标或违法`,
+      ruleId: "B01",
+      riskPriority: "L",
+      evidenceConfidence: "medium",
+      relationType: "same_bidding_announcement",
+      asOfPurchaseStatus: "unknown",
+      originalText: bid.title,
+    });
+  }
+
+  const firstLicenses = new Map((first.administrativeLicenses ?? []).map((item) => [item.certificateNo, item]));
+  for (const license of second.administrativeLicenses ?? []) {
+    const other = firstLicenses.get(license.certificateNo);
+    if (!other || !license.certificateNo) {
+      continue;
+    }
+    drafts.push({
+      kind: "commonLicense",
+      strength: "suspicious",
+      riskLevel: "low",
+      fieldLabel: "相同行政许可证书",
+      matchedValue: license.certificateNo,
+      originalValues: [other.name ?? "", license.name ?? ""],
+      normalizedValues: [license.certificateNo],
+      description: `两家企业出现相同许可证/证书编号：${license.certificateNo}（${other.name ?? "-"} / ${license.name ?? "-"}），需核实证书主体及是否同一资质`,
+      ruleId: "B06",
+      riskPriority: "M",
+      evidenceConfidence: "medium",
+      relationType: "same_license_certificate",
+      asOfPurchaseStatus: "unknown",
+      originalText: `${other.name ?? ""} / ${license.name ?? ""}`,
+    });
+  }
+
+  return dedupeDrafts(drafts);
+}
+
+export function buildPairAssessments(companies: CompanyCapture[], evidence: EvidenceItem[]): PairAssessment[] {
+  const assessments: PairAssessment[] = [];
+  for (let i = 0; i < companies.length; i += 1) {
+    for (let j = i + 1; j < companies.length; j += 1) {
+      const first = companies[i];
+      const second = companies[j];
+      const pairEvidence = evidence.filter((item) => {
+        if (item.companyIds.length === 2) {
+          return item.companyIds.includes(first.id) && item.companyIds.includes(second.id);
+        }
+        return item.companyIds.includes(first.id) || item.companyIds.includes(second.id);
+      });
+      const strongHits = pairEvidence.filter((item) => item.strength === "strong");
+      const suspiciousHits = pairEvidence.filter((item) => item.strength === "suspicious");
+      const attentionHits = pairEvidence.filter((item) => item.strength === "statusAttention");
+      const hasPersonStrong = strongHits.some((item) => PERSON_STRONG_KINDS.has(item.kind));
+      const hasContactOrAddress = pairEvidence.some((item) => CONTACT_OR_ADDRESS_KINDS.has(item.kind));
+      let riskLevel: RiskLevel = "none";
+      if (strongHits.length >= 2 || (strongHits.length >= 1 && attentionHits.length >= 1) || (hasPersonStrong && hasContactOrAddress)) {
+        riskLevel = "high";
+      } else if (strongHits.length === 1 || suspiciousHits.length >= 2) {
+        riskLevel = "medium";
+      } else if (suspiciousHits.length === 1 || attentionHits.length >= 1) {
+        riskLevel = "low";
+      }
+      assessments.push({
+        companyIds: [first.id, second.id],
+        companyNames: [first.companyName, second.companyName],
+        riskLevel,
+        strongHits: strongHits.length,
+        suspiciousHits: suspiciousHits.length,
+        highAttention: attentionHits.length,
+        evidenceIds: pairEvidence.map((item) => item.id),
+      });
+    }
+  }
+  return assessments;
+}
+
+function equityDraft(
+  first: CompanyCapture,
+  second: CompanyCapture,
+  ruleId: string,
+  description: string,
+  matchedValue: string,
+  path: string,
+  relationType: string,
+): RuleEvidenceDraft {
+  return {
+    kind: "equityDirect",
+    strength: ruleId === "E04" || ruleId === "E01" ? "strong" : "suspicious",
+    riskLevel: ruleId === "E04" || ruleId === "E01" ? "high" : "low",
+    fieldLabel: ruleId === "E04" ? "集团/控制关系" : ruleId === "E08" ? "分支机构关系" : "直接股权关系",
+    matchedValue,
+    originalValues: [first.companyName, second.companyName],
+    normalizedValues: [compactName(matchedValue)],
+    description,
+    ruleId,
+    riskPriority: ruleId === "E04" || ruleId === "E01" ? "H" : "M",
+    evidenceConfidence: "high",
+    relationType,
+    asOfPurchaseStatus: "current_only",
+    originalText: path,
+  };
+}
+
+function controllerMap(company: CompanyCapture): Map<string, { name: string; roles: string[]; hasController: boolean }> {
+  const map = new Map<string, { name: string; roles: string[]; hasController: boolean }>();
+  for (const controller of company.actualControllers ?? []) {
+    const key = compactName(controller.name);
+    if (!key) {
+      continue;
+    }
+    const existing = map.get(key) ?? { name: controller.name, roles: [], hasController: false };
+    existing.roles.push(controller.sourceSection || "实际控制人");
+    existing.hasController = true;
+    map.set(key, existing);
+  }
+  for (const owner of company.beneficialOwners ?? []) {
+    const key = compactName(owner.name);
+    if (!key) {
+      continue;
+    }
+    const existing = map.get(key) ?? { name: owner.name, roles: [], hasController: false };
+    existing.roles.push(`受益所有人${owner.benefitRatio !== null ? `（${owner.benefitRatio}%）` : ""}`);
+    map.set(key, existing);
+  }
+  return map;
+}
+
+function compactName(value: string): string {
+  return (value ?? "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+}
+
+function dedupeDrafts(drafts: RuleEvidenceDraft[]): RuleEvidenceDraft[] {
+  const seen = new Set<string>();
+  const results: RuleEvidenceDraft[] = [];
+  for (const draft of drafts) {
+    const key = `${draft.kind}|${draft.matchedValue}|${draft.originalValues.join("|")}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      results.push(draft);
+    }
+  }
+  return results;
+}

@@ -1,4 +1,5 @@
 import { riskbirdLabelKeywords, riskbirdSelectors } from "./riskbirdSelectors";
+import { extractRiskbirdV2Fields } from "./riskbirdV2Extractor";
 import { findStatusAttentionMatch } from "../shared/labels";
 import { makeCompanyShortName, normalizePersonName, normalizePhoneList } from "../shared/normalize";
 import type { ChangeRecord, CompanyCapture, PersonnelChangeRecord, PersonnelRoleCategory, StatusAttention } from "../shared/types";
@@ -49,8 +50,10 @@ export function extractRiskbirdCompany(
   const statusAttention = parseStatusAttention(status, pageText);
   const establishmentDate = extractEstablishmentDate(document, pageText);
   const personnelChanges = preparedPersonnelChanges ?? extractPersonnelChangesFromDocument(document);
+  const v2Fields = extractRiskbirdV2Fields(document, pageText, address || null, personnelChanges.changeRecords ?? []);
 
   const capture: CompanyCapture = {
+    ...v2Fields,
     id: makeCaptureId(sourceUrl, companyName),
     companyName,
     shortName: makeCompanyShortName(companyName),

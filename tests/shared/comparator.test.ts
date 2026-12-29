@@ -265,11 +265,15 @@ describe("compareCompanies", () => {
     expect(result.riskLevel).toBe("low");
   });
 
-  it("does not flag historical roles that never overlap", () => {
+  it("flags non-overlapping historical roles as a suspicious sequential clue instead of overlap", () => {
     const result = compareCompanies([companyAWithHistoricalCfo, companyBWithLateSupervisor], 2002);
 
     expect(result.evidence.some((item) => item.kind === "historicalOverlap" || item.kind === "historicalOverlapPossible")).toBe(false);
-    expect(result.riskLevel).toBe("none");
+    expect(findEvidence(result, "historicalSequential")).toMatchObject({
+      strength: "suspicious",
+      ruleId: "H03",
+    });
+    expect(result.riskLevel).toBe("low");
   });
 
   it("does not add historical overlap evidence when the person already matches in current roles", () => {

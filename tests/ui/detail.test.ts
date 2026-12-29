@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeHistoryRecord } from "../../src/background/history";
 import { compareCompanies } from "../../src/shared/comparator";
+import { recomputeResultWithReviews } from "../../src/shared/review";
 import {
   activeCompanyWithTwoPhones,
   cancelledCompanyWithCancellationDate,
@@ -62,5 +63,56 @@ describe("detail page", () => {
     expect(rawHeaderText).toContain("注册地址");
     expect(rawHeaderText).toContain("注销/吊销/异常状态时间");
     expect(rawHeaderText).toContain("历史人员变更");
+  });
+
+  it("sends review.set when excluding evidence and rerenders the excluded row", async () => {
+    const result = compareCompanies(
+      [activeCompanyWithTwoPhones, cancelledCompanyWithCancellationDate],
+      5100,
+    );
+    let currentRecord = makeHistoryRecord(result, 5200);
+    const evidenceId = currentRecord.result.evidence[0].id;
+    const sendMessage = vi.fn(async (message: { type: string; recordId?: string; evidenceId?: string; status?: string; reason?: string }) => {
+      if (message.type === "history.get") {
+        return { type: "history.get.result", ok: true, data: { record: currentRecord } };
+      }
+      if (message.type === "review.set") {
+        const target = currentRecord.result.evidence.find((item) => item.id === message.evidenceId);
+        if (target) {
+          target.reviewStatus = message.status as "unreviewed" | "confirmed" | "excluded";
+          target.exclusionReason = message.reason;
+        }
+        currentRecord = {
+          ...currentRecord,
+          result: recomputeResultWithReviews(currentRecord.result),
+        };
+        return { type: "review.set.result", ok: true, data: { record: currentRecord } };
+      }
+      return { type: `${message.type}.result`, ok: true, data: {} };
+    });
+    Object.assign(chrome, { runtime: { sendMessage } });
+
+    await import("../../src/detail/detail");
+    await vi.waitFor(() => expect(document.getElementById("detail-status")?.textContent).toBe("明细页已加载"));
+    const button = document.querySelector<HTMLButtonElement>(
+      `[data-review-evidence="${evidenceId}"][data-review-status="excluded"]`,
+    );
+    expect(button).toBeTruthy();
+    button?.click();
+
+    await vi.waitFor(() =>
+      expect(sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "review.set",
+          recordId: currentRecord.id,
+          evidenceId,
+          status: "excluded",
+        }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(document.getElementById("detail-status")?.textContent).toContain("已排除该证据并重算风险"),
+    );
+    expect(document.querySelectorAll(".row-excluded").length).toBeGreaterThan(0);
   });
 });

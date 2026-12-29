@@ -131,8 +131,8 @@ export async function collectRiskbirdBusinessInfo(
   if (!alreadyActive && originalTab) {
     originalTab.click();
     await sleep(waitMs);
-    view?.scrollTo(originalScrollX, originalScrollY);
   }
+  view?.scrollTo(originalScrollX, originalScrollY);
   return {
     fields: {
       biddingRecords: fields.biddingRecords ?? [],

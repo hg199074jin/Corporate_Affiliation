@@ -1,4 +1,5 @@
 import { JSDOM } from "jsdom";
+import { vi } from "vitest";
 import { collectRiskbirdBusinessInfo, extractRiskbirdV2Fields } from "../../src/content/riskbirdV2Extractor";
 
 describe("riskbird V2 module extraction", () => {
@@ -111,5 +112,31 @@ describe("Riskbird business-information tab supplement", () => {
     expect(result.fields.annualReportLinks?.[0]).toMatchObject({ year: 2024 });
     expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
     expect(page.textContent).toContain("基本信息");
+  });
+
+  it("keeps the business tab active and restores scroll when capture starts on that tab", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-top">
+        <div class="info-tabs-item">基本信息 2</div>
+        <div class="info-tabs-item info-tabs-item-checked">经营信息 1</div>
+      </div>
+      <div id="page">
+        <table><thead><tr><th>序号</th><th>公告标题</th><th>企业角色</th><th>招标方</th><th>公告类型</th><th>项目预算</th><th>地区</th><th>公告日期</th><th>内容</th></tr></thead>
+          <tbody><tr><td>1</td><td>某项目公告</td><td>候选人</td><td>某采购人</td><td>中标公告</td><td>10万元</td><td>河南</td><td>2024-04-01</td><td>详情</td></tr></tbody></table>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    const scrollTo = vi.fn();
+    dom.window.scrollTo = scrollTo as unknown as typeof dom.window.scrollTo;
+
+    const result = await collectRiskbirdBusinessInfo(document, 0);
+
+    expect(result.fields.biddingRecords).toHaveLength(1);
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-item"));
+    expect(tabs[1].classList.contains("info-tabs-item-checked")).toBe(true);
+    expect(scrollTo).toHaveBeenCalledWith(dom.window.scrollX, dom.window.scrollY);
   });
 });

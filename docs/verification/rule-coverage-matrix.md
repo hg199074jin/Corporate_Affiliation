@@ -8,7 +8,7 @@
 
 | ID | 场景 | 实现位置与测试 | 状态 |
 |---|---|---|---|
-| ID01 | 同统一社会信用代码/主体重复采集去重 | 采集 USCC（V2 extractor）；session 仍按 id/sourceUrl 去重，未完全改用 USCC 主键 | 🟡 |
+| ID01 | 同统一社会信用代码/主体重复采集去重 | 采集 USCC；session 按 id/sourceUrl/统一社会信用代码去重（不同 URL/id/曾用名同码合并更新）；session.test | ✅（曾用名独立历史追踪未做） |
 | P01 | 法定代表人/负责人姓名完全一致强命中 | comparator legalRepresentative；comparator.test | ✅ |
 | P02 | 任意当前职务同名强命中（含法人/董事/监事/经理/财务/联络员/股东/实控/分支负责人等） | comparePeople：legal/executives/shareholders(剔除法人机构)/实控人/受益所有人/受益股东/分支负责人/合伙人 | 🟡 核心已测，分支/合伙人未单测 |
 | P03 | 同一人多职务全部保留、N 家企业 | collectPeople 保留全部职务；historical 区间多角色合并；samePersonName 去重匹配逻辑 | ✅ |
@@ -27,7 +27,7 @@
 | A04 | 历史地址与当前/历史地址匹配并按时间展示 | extractor.addressRecords 由 current + 住所变更生成；v2Rules.analyzeHistoricalAddresses；extractor 单测 | ✅ |
 | A05 | 集中注册/产业园/托管地址降噪 | address.isCentralizedAddress 关键字识别；addressExact 降为 suspicious；测试 | 🟡 关键字清单可扩 |
 | R01 | 企业状态风险与关联组合分列、按日期提示 | statusAttention 独立字段/证据；pairAssessments 单独统计 highAttention；现有测试 | ✅ |
-| R02 | 同名不同信用代码不得合并；简称不作主键 | session 按 id/sourceUrl 去重（未按简称）；USCC 提取但未做主键合并 | 🟡 |
+| R02 | 同名不同信用代码不得合并；简称不作主键 | session 按 id/sourceUrl/同 USCC 去重；同名不同 USCC 且不同来源保持两条；测试覆盖 | ✅ |
 
 ## G2（17 项）
 
@@ -61,11 +61,11 @@
 | E04 | 共同控股股东/母公司/同集团控制链 | v2Rules commonControl（双方≥50%）+ group 同名；v2Rules.test 含集团代码但未单测 | 🟡 |
 | E05 | 直接/间接控制路径与算法展示 | v2Rules `analyzeMultiHopEquityPaths`：捕获企业间 2-4 层股东/对外投资路径，输出 equityPath（不把乘积等同控制）；v2Rules 多跳测试 | 🟡 捕获企业内多跳已测；外部主体穿透/环路未全 |
 | E06 | 网页披露同一实际控制人 | v2Rules commonController；v2Rules.test | ✅ |
-| E07 | 网页披露同一最终受益人，实控人与受益人分列 | beneficialOwners/beneficialShareholders 提取；commonBeneficialOwner 分支；未单测 | 🟡 |
-| E08 | 总公司与分支机构/多个分支 | branches 提取 + branchRelation；未单测 | 🟡 |
+| E07 | 网页披露同一最终受益人，实控人与受益人分列 | beneficialOwners/beneficialShareholders 提取；commonBeneficialOwner 分支；v2Rules.test | ✅ |
+| E08 | 总公司与分支机构/多个分支 | branches 提取 + branchRelation；v2Rules.test（修复 equityDraft 误用 equityDirect kind） | ✅ |
 | E09 | 历史直接持股/共同股东/控制/恢复 | 历史股东区间经 shareholderChanges + roleTimeline 进入同名/同期比对；历史控制/恢复未实现 | 🟡 历史股东退出/加入已实现，控制与恢复未覆盖 |
 | E10 | 共同对外投资第三方/A→C→B | commonInvestment 共同第三方；捕获企业间 A→C→B 由 analyzeMultiHopEquityPaths 输出；测试 | 🟡 外部未捕获中间主体路径仍不可见 |
-| E11 | 合伙/GP/委派代表/份额重合 | partners 字段预留与共同合伙人比较；无真实合伙样本与测试 | 🟡 |
+| E11 | 合伙/GP/委派代表/份额重合 | partners 提取 + commonPartner（suspicious，不当然共同控制）；v2Rules.test；仍无真实合伙样本 | 🟡 代码/测试已补，真实样本待验 |
 | E12 | 同一 GP 不等同共同实控 | commonPartner 为 suspicious，描述明示不等同控制 | ⚪ |
 | E13 | 一致行动/代持等公开证据 | 未抽取 | ❌ |
 | E14 | 合并/资产转让/前后身 | 未实现 | ❌ |
@@ -103,9 +103,9 @@
 
 ## 统计
 
-- ✅ 已实现并测试：15 项（P01,P03,P05,C01,C04,C05,A01,A04,R01,H01,H02,H03,E01,E06,B01；注：部分标注 🟡 的代码已实现但未完全单测）。
-- 🟡 部分实现/覆盖有限或测试不足：约 32 项。
-- ⚪ 口径/降噪已遵守：3 项（E12,B17 及部分隐性）。
-- ❌ 未实现：其余规则，主要因未验证字段/年报按需/司法文本/多层穿透/历史股东等需继续开发。
+- ✅ 已实现并测试：20 项。
+- 🟡 部分实现/覆盖有限或测试不足：28 项。
+- ⚪ 口径/降噪已遵守：2 项（E12,B17）。
+- ❌ 未实现：27 项，主要因未验证字段/年报按需/司法文本/多层穿透等需继续开发。
 
 > 最终结论：开发分支已落地一批可运行能力与诚实矩阵，但 **不能宣称 77 项全部通过或 V2.0 已验收**；Issue #1 仍应保持 OPEN，由用户审阅后决定后续范围。

@@ -162,4 +162,34 @@ describe("v2 equity, control and public event rules", () => {
     expect(hit?.description).toContain("Jaccard");
     expect(hit?.description).toContain("弱辅助");
   });
+
+  it("emits common beneficial owner, branch relation and common partner clues with expected rule ids", () => {
+    const beneficialOwner = {
+      name: "王五",
+      benefitType: "直接或间接股东",
+      benefitRatio: 30,
+      roleType: "董事",
+      identification: "持股25%以上",
+      sourceSection: "受益所有人",
+    };
+    const a = company("companyA", {
+      companyName: "甲合作有限公司",
+      beneficialOwners: [beneficialOwner],
+      branches: [{ name: "乙分支机构", manager: "赵六", establishmentDate: "2020-01-01", status: "在营" }],
+      partners: [{ name: "某合伙企业", role: "执行事务合伙人", ratioText: "50%" }],
+    });
+    const b = company("companyB", {
+      companyName: "乙分支机构",
+      beneficialOwners: [beneficialOwner],
+      partners: [{ name: "某合伙企业", role: "有限合伙人", ratioText: "20%" }],
+    });
+
+    const result = compareCompanies([a, b], 8600);
+
+    expect(result.evidence.find((item) => item.kind === "commonBeneficialOwner")?.ruleId).toBe("E07");
+    expect(result.evidence.find((item) => item.kind === "branchRelation")?.ruleId).toBe("E08");
+    const partner = result.evidence.find((item) => item.kind === "commonPartner");
+    expect(partner?.ruleId).toBe("E11");
+    expect(partner?.description).toContain("不当然构成共同控制");
+  });
 });

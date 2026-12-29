@@ -9,7 +9,10 @@ const SOFT_LIMIT_WARNING = "已采集企业较多，建议分批比对以便复�
 export async function addCapture(capture: CompanyCapture): Promise<SidePanelState> {
   const captures = await readCaptures();
   const existingIndex = captures.findIndex(
-    (item) => item.id === capture.id || (Boolean(capture.sourceUrl) && item.sourceUrl === capture.sourceUrl),
+    (item) =>
+      item.id === capture.id ||
+      (Boolean(capture.sourceUrl) && item.sourceUrl === capture.sourceUrl) ||
+      Boolean(capture.creditCode && item.creditCode && capture.creditCode === item.creditCode),
   );
   const nextCaptures = [...captures];
 

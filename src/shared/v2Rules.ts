@@ -560,8 +560,9 @@ function equityDraft(
   path: string,
   relationType: string,
 ): RuleEvidenceDraft {
+  const kind: EvidenceKind = ruleId === "E04" ? "commonControl" : ruleId === "E08" ? "branchRelation" : "equityDirect";
   return {
-    kind: "equityDirect",
+    kind,
     strength: ruleId === "E04" || ruleId === "E01" ? "strong" : "suspicious",
     riskLevel: ruleId === "E04" || ruleId === "E01" ? "high" : "low",
     fieldLabel: ruleId === "E04" ? "集团/控制关系" : ruleId === "E08" ? "分支机构关系" : "直接股权关系",

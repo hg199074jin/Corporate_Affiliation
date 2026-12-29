@@ -400,6 +400,68 @@ function scopeTokens(scope: string | null | undefined): Set<string> {
   return tokens;
 }
 
+export function analyzeCommonPersonnelTeam(
+  first: CompanyCapture,
+  second: CompanyCapture,
+): RuleEvidenceDraft | null {
+  if (
+    first.missingFields?.includes("executives") ||
+    second.missingFields?.includes("executives") ||
+    (first.executives ?? []).length === 0 ||
+    (second.executives ?? []).length === 0
+  ) {
+    return null;
+  }
+  const firstPeople = teamPeople(first);
+  const secondPeople = teamPeople(second);
+  if (firstPeople.size === 0 || secondPeople.size === 0) {
+    return null;
+  }
+  const sharedKeys = Array.from(firstPeople.keys()).filter((key) => secondPeople.has(key));
+  const sharedRatio = sharedKeys.length / Math.min(firstPeople.size, secondPeople.size);
+  if (sharedKeys.length < 1 || (sharedKeys.length < 2 && sharedRatio < 0.5)) {
+    return null;
+  }
+  const sharedNames = sharedKeys.map((key) => firstPeople.get(key) ?? secondPeople.get(key) ?? key);
+  return {
+    kind: "commonPersonnelTeam",
+    strength: "suspicious",
+    riskLevel: "low",
+    fieldLabel: "共同人员比例（辅助）",
+    matchedValue: sharedNames.join("、"),
+    originalValues: [Array.from(firstPeople.values()).join("、"), Array.from(secondPeople.values()).join("、")],
+    normalizedValues: sharedKeys,
+    description: `两家企业已采集的法定代表人与高级职员名单中，共同姓名 ${sharedKeys.length} 人（占较小团队 ${(sharedRatio * 100).toFixed(0)}%；${first.shortName || first.companyName} ${firstPeople.size} 人 / ${second.shortName || second.companyName} ${secondPeople.size} 人）：${sharedNames.join("、")}；仅基于已完整采集的人员列表，属团队重合辅助线索，姓名一致仍需人工确定是否同一人`,
+    ruleId: "P04",
+    riskPriority: "M",
+    evidenceConfidence: "medium",
+    relationType: "common_personnel_team",
+    identityStatus: "name_exact",
+    asOfPurchaseStatus: "current_only",
+    originalText: sharedNames.join("、"),
+  };
+}
+
+function teamPeople(company: CompanyCapture): Map<string, string> {
+  const result = new Map<string, string>();
+  const names = [
+    company.legalRepresentative ?? "",
+    ...(company.executives ?? []).map((person) => person.name),
+  ];
+  for (const raw of names) {
+    const name = cleanCompact(raw);
+    if (!name || /(公司|企业|合伙|中心|基金|集团|事务所|银行|研究院|合作社)$/.test(name)) {
+      continue;
+    }
+    result.set(compactName(name), name);
+  }
+  return result;
+}
+
+function cleanCompact(value: string): string {
+  return (value ?? "").normalize("NFKC").replace(/\s+/g, "").trim();
+}
+
 export function buildPairAssessments(companies: CompanyCapture[], evidence: EvidenceItem[]): PairAssessment[] {
   const assessments: PairAssessment[] = [];
   for (let i = 0; i < companies.length; i += 1) {

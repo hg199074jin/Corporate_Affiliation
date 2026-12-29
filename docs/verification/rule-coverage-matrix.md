@@ -12,7 +12,7 @@
 | P01 | 法定代表人/负责人姓名完全一致强命中 | comparator legalRepresentative；comparator.test | ✅ |
 | P02 | 任意当前职务同名强命中（含法人/董事/监事/经理/财务/联络员/股东/实控/分支负责人等） | comparePeople：legal/executives/shareholders(剔除法人机构)/实控人/受益所有人/受益股东/分支负责人/合伙人 | 🟡 核心已测，分支/合伙人未单测 |
 | P03 | 同一人多职务全部保留、N 家企业 | collectPeople 保留全部职务；historical 区间多角色合并；samePersonName 去重匹配逻辑 | ✅ |
-| P04 | 共同人员比例/核心团队 | 未实现比例统计 | ❌ |
+| P04 | 共同人员比例/核心团队 | v2Rules.analyzeCommonPersonnelTeam：仅在两企业法定代表人与高管名单完整已采集时统计共同姓名数及占较小团队比例（≥2人或占比≥50%时输出 suspicious 辅助证据 commonPersonnelTeam，ruleId=P04）；v2Rules.test 覆盖完整/缺失名单 | ✅ |
 | P05 | 同名精确命中不要求身份 ID；同姓/拼音不命中 | legal/samePersonName 精确匹配；identityStatus=name_exact；测试覆盖 | ✅ |
 | P06 | 亲属/关系仅凭可见证据 | 未实现公开证据关系抽取 | ❌ |
 | C01 | 当前公开电话完全一致 | exactPhone strong；comparator.test | ✅ |
@@ -103,9 +103,9 @@
 
 ## 统计
 
-- ✅ 已实现并测试：20 项。
+- ✅ 已实现并测试：21 项。
 - 🟡 部分实现/覆盖有限或测试不足：28 项。
 - ⚪ 口径/降噪已遵守：2 项（E12,B17）。
-- ❌ 未实现：27 项，主要因未验证字段/年报按需/司法文本/多层穿透等需继续开发。
+- ❌ 未实现：26 项，主要因未验证字段/年报按需/司法文本/多层穿透等需继续开发。
 
 > 最终结论：开发分支已落地一批可运行能力与诚实矩阵，但 **不能宣称 77 项全部通过或 V2.0 已验收**；Issue #1 仍应保持 OPEN，由用户审阅后决定后续范围。

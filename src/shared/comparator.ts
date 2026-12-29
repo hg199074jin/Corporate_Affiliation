@@ -6,6 +6,7 @@ import { buildRoleIntervals, formatRoleInterval, type RoleInterval } from "./rol
 import {
   analyzeCurrentAddressDraft,
   analyzeBusinessScope,
+  analyzeCommonPersonnelTeam,
   analyzeEquityAndControl,
   analyzeHistoricalAddresses,
   analyzeMultiHopEquityPaths,
@@ -254,6 +255,9 @@ function comparePair(first: PreparedCompany, second: PreparedCompany): EvidenceI
     ...analyzePublicEvents(first.company, second.company),
     ...analyzeHistoricalAddresses(first.company, second.company),
     ...(analyzeBusinessScope(first.company, second.company) ? [analyzeBusinessScope(first.company, second.company)!] : []),
+    ...(analyzeCommonPersonnelTeam(first.company, second.company)
+      ? [analyzeCommonPersonnelTeam(first.company, second.company)!]
+      : []),
   ]) {
     evidence.push(
       makeEvidence({

@@ -234,7 +234,8 @@ export type EvidenceKind =
   | "shareholderHistory"
   | "commonBidding"
   | "commonLicense"
-  | "commonBusinessScope";
+  | "commonBusinessScope"
+  | "commonPersonnelTeam";
 
 export interface EvidenceItem {
   id: string;

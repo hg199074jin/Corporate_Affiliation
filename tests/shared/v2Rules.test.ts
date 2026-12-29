@@ -192,4 +192,33 @@ describe("v2 equity, control and public event rules", () => {
     expect(partner?.ruleId).toBe("E11");
     expect(partner?.description).toContain("不当然构成共同控制");
   });
+
+  it("emits P04 common personnel team ratio only when both executive lists are complete", () => {
+    const a = company("companyA", {
+      companyName: "甲合作有限公司",
+      legalRepresentative: "张一",
+      executives: [
+        { name: "张一", role: "董事长" },
+        { name: "李二", role: "财务负责人" },
+      ],
+    });
+    const b = company("companyB", {
+      companyName: "乙合作有限公司",
+      legalRepresentative: "王三",
+      executives: [
+        { name: "王三", role: "董事长" },
+        { name: "李二", role: "监事" },
+        { name: "赵四", role: "董事" },
+      ],
+    });
+    const result = compareCompanies([a, b], 8700);
+    const hit = result.evidence.find((item) => item.kind === "commonPersonnelTeam");
+
+    expect(hit?.ruleId).toBe("P04");
+    expect(hit?.description).toContain("共同姓名 1 人");
+    expect(hit?.description).toContain("50%");
+
+    const incomplete = compareCompanies([a, { ...b, missingFields: ["executives"] }], 8701);
+    expect(incomplete.evidence.some((item) => item.kind === "commonPersonnelTeam")).toBe(false);
+  });
 });

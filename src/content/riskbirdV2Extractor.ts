@@ -112,6 +112,15 @@ export async function collectRiskbirdBusinessInfo(
     await sleep(waitMs);
   }
   if (waitMs > 0) {
+    const ratios = [0.35, 0.6, 0.85, 1];
+    for (const ratio of ratios) {
+      const scrollHeight = Math.max(
+        document.documentElement?.scrollHeight ?? 0,
+        document.body?.scrollHeight ?? 0,
+      );
+      view?.scrollTo(0, Math.round(scrollHeight * ratio));
+      await sleep(Math.max(120, Math.min(waitMs, 300)));
+    }
     await waitForBusinessRows(document, waitMs > 0 ? Math.max(2500, waitMs * 8) : 0);
   }
   const hasRows = businessTablesHaveRows(document);
@@ -157,6 +166,7 @@ async function waitForBusinessRows(document: Document, timeoutMs: number): Promi
 }
 
 function businessTablesHaveRows(document: Document): boolean {
+  let foundBusinessTable = false;
   for (const table of Array.from(document.querySelectorAll("table"))) {
     if ((table as HTMLElement).offsetParent === null) {
       continue;
@@ -165,17 +175,16 @@ function businessTablesHaveRows(document: Document): boolean {
     if (!headers.some((header) => /公告标题|客户名称|许可文件编号|许可文件名称/.test(header))) {
       continue;
     }
+    foundBusinessTable = true;
     if (table.querySelectorAll("tbody tr .xs-skeleton").length > 0) {
-      continue;
+      return false;
     }
-    const hasContent = Array.from(table.querySelectorAll("tbody tr")).some(
-      (row) => cleanText(row.textContent).length > 8,
-    );
-    if (hasContent) {
-      return true;
+    const rows = Array.from(table.querySelectorAll("tbody tr"));
+    if (rows.length === 0 || rows.every((row) => cleanText(row.textContent).length === 0)) {
+      return false;
     }
   }
-  return false;
+  return foundBusinessTable;
 }
 
 function sleep(waitMs: number): Promise<void> {

@@ -36,7 +36,7 @@
 | H01 | 历史任职同名且区间确定重叠 | historicalOverlap strong；roleTimeline+comparator 测试 | ✅ |
 | H02 | 任职日期缺失仅推断可能重叠 | historicalOverlapPossible suspicious；测试 | ✅ |
 | H03 | 一方当前一方历史 / 历史非同期流动 | historicalOverlap（当前+历史交叉）与 historicalSequential（非重叠）；测试 | ✅ |
-| H04 | 原股东退出/加入/互换/共同历史股东 | 变更信息未解析股东出资变更 | ❌ |
+| H04 | 原股东退出/加入/互换/共同历史股东 | extractor 解析股东出资变更 `shareholderChanges`，roleTimeline 重建股东区间并与同名/同期逻辑联动；roleTimeline 单测 | 🟡 退出/加入区间已测；互换/复杂出资文本未全覆盖 |
 | H05 | 采购日前 1/3/6 月关键变更时间窗 | projects.ts classifyTiming/analyzeProject timingFacts；projects.test | 🟡 仅人员/住所 retained 变更；股东/控制等未覆盖 |
 | H06 | 采购后恢复/多企业同步变更 | 未实现同步检测 | ❌ |
 | H07 | 原企业注销后人员新设/转移/曾用名追踪 | 曾用名字段已提取但未关联追踪 | ❌ |
@@ -59,18 +59,18 @@
 | E02 | 共同自然人股东姓名一致，区分小股东/控制 | comparePeople shareholders 同名强命中；持股比例分层未专门降级 | 🟡 |
 | E03 | 共同法人股东按名称/标识核对 | v2Rules commonCorporateShareholder（仅同行法人股东） | 🟡 未用 USCC 交叉核对 |
 | E04 | 共同控股股东/母公司/同集团控制链 | v2Rules commonControl（双方≥50%）+ group 同名；v2Rules.test 含集团代码但未单测 | 🟡 |
-| E05 | 直接/间接控制路径与算法展示 | 仅直接边，未实现多级路径/环路检测 | ❌ |
+| E05 | 直接/间接控制路径与算法展示 | v2Rules `analyzeMultiHopEquityPaths`：捕获企业间 2-4 层股东/对外投资路径，输出 equityPath（不把乘积等同控制）；v2Rules 多跳测试 | 🟡 捕获企业内多跳已测；外部主体穿透/环路未全 |
 | E06 | 网页披露同一实际控制人 | v2Rules commonController；v2Rules.test | ✅ |
 | E07 | 网页披露同一最终受益人，实控人与受益人分列 | beneficialOwners/beneficialShareholders 提取；commonBeneficialOwner 分支；未单测 | 🟡 |
 | E08 | 总公司与分支机构/多个分支 | branches 提取 + branchRelation；未单测 | 🟡 |
-| E09 | 历史直接持股/共同股东/控制/恢复 | 未解析历史股东出资 | ❌ |
-| E10 | 共同对外投资第三方/A→C→B | commonInvestment 共同第三方；路径未实现 | 🟡 |
+| E09 | 历史直接持股/共同股东/控制/恢复 | 历史股东区间经 shareholderChanges + roleTimeline 进入同名/同期比对；历史控制/恢复未实现 | 🟡 历史股东退出/加入已实现，控制与恢复未覆盖 |
+| E10 | 共同对外投资第三方/A→C→B | commonInvestment 共同第三方；捕获企业间 A→C→B 由 analyzeMultiHopEquityPaths 输出；测试 | 🟡 外部未捕获中间主体路径仍不可见 |
 | E11 | 合伙/GP/委派代表/份额重合 | partners 字段预留与共同合伙人比较；无真实合伙样本与测试 | 🟡 |
 | E12 | 同一 GP 不等同共同实控 | commonPartner 为 suspicious，描述明示不等同控制 | ⚪ |
 | E13 | 一致行动/代持等公开证据 | 未抽取 | ❌ |
 | E14 | 合并/资产转让/前后身 | 未实现 | ❌ |
 | E15 | 股权出质/担保/融资借贷（角色区分） | 未提取该表 | ❌ |
-| E16 | 上层法人/合伙穿透与待核实链 | 未实现多层穿透 | ❌ |
+| E16 | 上层法人/合伙穿透与待核实链 | 捕获企业间多层法人股东/投资路径可展示并标待核实；外部主体未采集，不能完整穿透 | 🟡 |
 
 ## G4（24 项）
 

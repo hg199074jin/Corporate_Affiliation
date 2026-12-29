@@ -95,6 +95,14 @@ export function buildRoleIntervals(company: CompanyCapture): RoleInterval[] {
       addEvent(record.role, name, record.date, "left");
     }
   }
+  for (const record of company.shareholderChanges ?? []) {
+    for (const name of record.joined ?? []) {
+      addEvent("股东", name, record.date, "joined");
+    }
+    for (const name of record.left ?? []) {
+      addEvent("股东", name, record.date, "left");
+    }
+  }
 
   const categories = new Set<RoleCategory>([...current.keys(), ...history.keys()]);
   const intervals: RoleInterval[] = [];

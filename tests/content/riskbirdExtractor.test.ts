@@ -664,6 +664,7 @@ describe("extractRiskbirdCompany", () => {
             <tr><td>2</td><td>2024-06-10</td><td>主要人员变更</td><td>甲 [退出] 丙</td><td>乙 [新增] 丙</td></tr>
             <tr><td>3</td><td>2024-06-10</td><td>联络员变更</td><td>甲 [退出]</td><td>丁 [新增]</td></tr>
             <tr><td>4</td><td>2024-06-10</td><td>公司住所变更</td><td>旧地址</td><td>新地址</td></tr>
+            <tr><td>5</td><td>2024-06-10</td><td>股东出资变更</td><td>投资方: 甲，出资额: 100.00万元 [退出]</td><td>投资方: 乙，出资额: 60.00万元 [新增] 投资方: 丙，出资额: 40.00万元 [新增]</td></tr>
           </tbody>
         </table>
       </div>
@@ -697,6 +698,16 @@ describe("extractRiskbirdCompany", () => {
       { date: "2024-06-10", item: "财务负责人", before: "甲 [退出]", after: "乙 [新增]" },
       { date: "2024-06-10", item: "主要人员变更", before: "甲 [退出] 丙", after: "乙 [新增] 丙" },
       { date: "2024-06-10", item: "公司住所变更", before: "旧地址", after: "新地址" },
+    ]);
+    expect(capture.shareholderChanges).toEqual([
+      {
+        date: "2024-06-10",
+        item: "股东出资变更",
+        before: "投资方: 甲,出资额: 100.00万元 [退出]",
+        after: "投资方: 乙,出资额: 60.00万元 [新增] 投资方: 丙,出资额: 40.00万元 [新增]",
+        joined: ["乙", "丙"],
+        left: ["甲"],
+      },
     ]);
   });
 

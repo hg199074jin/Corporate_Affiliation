@@ -93,4 +93,32 @@ describe("v2 equity, control and public event rules", () => {
     expect(pairAB?.riskLevel).toBe("medium");
     expect(pairAC?.riskLevel).toBe("none");
   });
+
+  it("detects a multi-hop investment path between captured companies", () => {
+    const a = company("companyA", {
+      companyName: "甲投资有限公司",
+      shortName: "甲投资",
+      outboundInvestments: [
+        { companyName: "乙实业有限公司", legalRepresentative: "代表", registeredCapital: "500万元", establishmentDate: "2019-01-01", region: "河南", industry: "制造业", directRatio: 40, totalRatio: 40, ratioText: "40%" },
+      ],
+    });
+    const b = company("companyB", {
+      companyName: "乙实业有限公司",
+      shortName: "乙实业",
+      outboundInvestments: [
+        { companyName: "丙科技有限公司", legalRepresentative: "代表", registeredCapital: "300万元", establishmentDate: "2020-01-01", region: "河南", industry: "科技", directRatio: 60, totalRatio: 60, ratioText: "60%" },
+      ],
+    });
+    const c = company("companyC", { companyName: "丙科技有限公司", shortName: "丙科技" });
+
+    const result = compareCompanies([a, b, c], 7000);
+    const path = result.evidence.find((item) => item.kind === "equityPath" && item.companyIds.includes("companyA") && item.companyIds.includes("companyC"));
+
+    expect(path).toBeDefined();
+    expect(path?.ruleId).toBe("E05");
+    expect(path?.description).toContain("多层股权/投资路径");
+    expect(path?.description).toContain("甲投资");
+    expect(path?.description).toContain("乙实业");
+    expect(path?.description).toContain("丙科技");
+  });
 });

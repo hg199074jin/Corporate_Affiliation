@@ -373,6 +373,118 @@ export function buildPairAssessments(companies: CompanyCapture[], evidence: Evid
   return assessments;
 }
 
+export interface CompanyRuleDraft {
+  companyIds: [string, string];
+  draft: RuleEvidenceDraft;
+}
+
+export function analyzeMultiHopEquityPaths(companies: CompanyCapture[]): CompanyRuleDraft[] {
+  const byName = new Map<string, number>();
+  companies.forEach((company, index) => byName.set(compactName(company.companyName), index));
+  const edges = new Map<number, Array<{ to: number; label: string }>>();
+  const addEdge = (from: number, to: number, label: string): void => {
+    if (from === to) {
+      return;
+    }
+    const list = edges.get(from) ?? [];
+    if (!list.some((edge) => edge.to === to)) {
+      list.push({ to, label });
+      edges.set(from, list);
+    }
+  };
+  companies.forEach((company, index) => {
+    for (const investment of company.outboundInvestments ?? []) {
+      const target = byName.get(compactName(investment.companyName));
+      if (target !== undefined) {
+        addEdge(index, target, `对外投资${investment.ratioText ? `（${investment.ratioText}）` : ""}`);
+      }
+    }
+    for (const holder of company.shareholderDetails ?? []) {
+      if (holder.entityType !== "legal") {
+        continue;
+      }
+      const owner = byName.get(compactName(holder.name));
+      if (owner !== undefined) {
+        addEdge(owner, index, `股东${holder.ratioText ? `（${holder.ratioText}）` : ""}`);
+      }
+    }
+  });
+
+  const results: CompanyRuleDraft[] = [];
+  for (let i = 0; i < companies.length; i += 1) {
+    for (let j = i + 1; j < companies.length; j += 1) {
+      const paths: string[] = [];
+      const search = (from: number, to: number): void => {
+        if (paths.length >= 3) {
+          return;
+        }
+        const nodes = [from];
+        const steps: string[] = [];
+        const visit = (current: number, visited: Set<number>): void => {
+          if (paths.length >= 3 || steps.length >= 4) {
+            return;
+          }
+          for (const edge of edges.get(current) ?? []) {
+            if (visited.has(edge.to)) {
+              continue;
+            }
+            const nextSteps = [...steps, edge.label];
+            if (edge.to === to) {
+              if (nextSteps.length >= 2) {
+                const names = [...nodes, edge.to].map((index) => companies[index].shortName || companies[index].companyName);
+                paths.push(
+                  names
+                    .map((name, index) => (nextSteps[index] ? `${name} —${nextSteps[index]}→ ` : name))
+                    .join(""),
+                );
+              }
+              continue;
+            }
+            if (nextSteps.length >= 4) {
+              continue;
+            }
+            visited.add(edge.to);
+            nodes.push(edge.to);
+            steps.push(edge.label);
+            visit(edge.to, visited);
+            steps.pop();
+            nodes.pop();
+            visited.delete(edge.to);
+          }
+        };
+        visit(from, new Set([from]));
+      };
+      search(i, j);
+      search(j, i);
+      if (paths.length === 0) {
+        continue;
+      }
+      const uniquePaths = Array.from(new Set(paths));
+      results.push({
+        companyIds: [companies[i].id, companies[j].id],
+        draft: {
+          kind: "equityPath",
+          strength: "suspicious",
+          riskLevel: "low",
+          fieldLabel: "多层股权/投资路径",
+          matchedValue: `${companies[i].shortName || companies[i].companyName} ↔ ${companies[j].shortName || companies[j].companyName}`,
+          originalValues: [uniquePaths.join("；"), ""],
+          normalizedValues: [compactName(uniquePaths.join("|"))],
+          description: `发现捕获企业间的多层股权/投资路径（共 ${uniquePaths.length} 条）：${uniquePaths.join("；")}；仅依据公示股东/对外投资关系，多层持股乘积不等同实际控制，建议进一步核实控制关系`,
+          ruleId: "E05",
+          riskPriority: "M",
+          evidenceConfidence: "medium",
+          relationType: "multi_hop_equity_path",
+          identityStatus: "company_name_path",
+          asOfPurchaseStatus: "current_only",
+          originalText: uniquePaths.join("；"),
+        },
+      });
+    }
+  }
+  return results;
+}
+
 function equityDraft(
   first: CompanyCapture,
   second: CompanyCapture,

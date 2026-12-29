@@ -57,4 +57,21 @@ describe("role timeline", () => {
 
     expect(jia).toMatchObject({ startDate: null, endDate: null, roleLabel: "监事" });
   });
+
+  it("reconstructs historical shareholder intervals from shareholderChanges", () => {
+    const company: CompanyCapture = {
+      ...unrelatedCompany,
+      legalRepresentative: "乙",
+      executives: [],
+      shareholders: ["乙"],
+      personnelChanges: [],
+      shareholderChanges: [
+        { date: "2020-01-01", item: "股东出资变更", before: "", after: "投资方: 甲 [新增]", joined: ["甲"], left: [] },
+        { date: "2024-06-10", item: "股东出资变更", before: "投资方: 甲 [退出]", after: "投资方: 乙 [新增]", joined: ["乙"], left: ["甲"] },
+      ],
+    };
+    const jia = buildRoleIntervals(company).find((interval) => interval.personKey === "甲" && interval.roleLabel === "股东");
+
+    expect(jia).toMatchObject({ startDate: "2020-01-01", endDate: "2024-06-10" });
+  });
 });

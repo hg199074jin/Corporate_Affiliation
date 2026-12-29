@@ -2,7 +2,14 @@ import { riskbirdLabelKeywords, riskbirdSelectors } from "./riskbirdSelectors";
 import { extractRiskbirdV2Fields } from "./riskbirdV2Extractor";
 import { findStatusAttentionMatch } from "../shared/labels";
 import { makeCompanyShortName, normalizePersonName, normalizePhoneList } from "../shared/normalize";
-import type { ChangeRecord, CompanyCapture, PersonnelChangeRecord, PersonnelRoleCategory, StatusAttention } from "../shared/types";
+import type {
+  ChangeRecord,
+  CompanyCapture,
+  PersonnelChangeRecord,
+  PersonnelRoleCategory,
+  ShareholderChangeRecord,
+  StatusAttention,
+} from "../shared/types";
 
 const REQUIRED_FIELDS: Array<keyof Pick<
   CompanyCapture,
@@ -20,6 +27,7 @@ const MORE_TRIGGER_PATTERN = /^更多\s*\d*$/;
 export interface PreparedPersonnelChanges {
   records: PersonnelChangeRecord[];
   changeRecords: ChangeRecord[];
+  shareholderChanges: ShareholderChangeRecord[];
   warnings: string[];
 }
 
@@ -68,6 +76,7 @@ export function extractRiskbirdCompany(
     shareholders,
     personnelChanges: personnelChanges.records,
     changeRecords: personnelChanges.changeRecords ?? [],
+    shareholderChanges: personnelChanges.shareholderChanges ?? [],
     executives,
     sourceUrl,
     capturedAt,
@@ -714,11 +723,15 @@ interface ChangeRow {
 export function extractPersonnelChangesFromDocument(document: Document): PreparedPersonnelChanges {
   const changeTable = findChangeTable(document);
   if (!changeTable) {
-    return { records: [], changeRecords: [], warnings: [] };
+    return { records: [], changeRecords: [], shareholderChanges: [], warnings: [] };
   }
   const rows = dedupeChangeRows(readChangeRows(changeTable));
   const parsed = parsePersonnelChangeRows(rows);
-  return { ...parsed, changeRecords: buildRetainedChangeRecords(rows) };
+  return {
+    ...parsed,
+    changeRecords: buildRetainedChangeRecords(rows),
+    shareholderChanges: parseShareholderChangeRows(rows),
+  };
 }
 
 export async function collectRiskbirdPersonnelChanges(
@@ -727,7 +740,7 @@ export async function collectRiskbirdPersonnelChanges(
 ): Promise<PreparedPersonnelChanges> {
   const changeTable = findChangeTable(document);
   if (!changeTable) {
-    return { records: [], changeRecords: [], warnings: [] };
+    return { records: [], changeRecords: [], shareholderChanges: [], warnings: [] };
   }
 
   const scope: ParentNode = changeTable.table.closest(".xs-data-module-box") ?? document;
@@ -747,7 +760,11 @@ export async function collectRiskbirdPersonnelChanges(
     await expandFoldedChangeCells(changeTable.table, waitMs);
     const rows = dedupeChangeRows(readChangeRows(changeTable));
     const parsed = parsePersonnelChangeRows(rows);
-    return { ...parsed, changeRecords: buildRetainedChangeRecords(rows) };
+    return {
+      ...parsed,
+      changeRecords: buildRetainedChangeRecords(rows),
+      shareholderChanges: parseShareholderChangeRows(rows),
+    };
   }
 
   const originalPage = getActiveChangePage(scope) ?? pages[0];
@@ -787,6 +804,7 @@ export async function collectRiskbirdPersonnelChanges(
   return {
     records: parsed.records,
     changeRecords: buildRetainedChangeRecords(rows),
+    shareholderChanges: parseShareholderChangeRows(rows),
     warnings: Array.from(new Set([...warnings, ...parsed.warnings])),
   };
 }
@@ -926,6 +944,56 @@ function buildRetainedChangeRecords(rows: ChangeRow[]): ChangeRecord[] {
       before: cleanText(row.before),
       after: cleanText(row.after),
     }));
+}
+
+function parseShareholderChangeRows(rows: ChangeRow[]): ShareholderChangeRecord[] {
+  const records: ShareholderChangeRecord[] = [];
+  for (const row of rows) {
+    const item = cleanText(row.item);
+    if (!/股东|投资方|投资人/.test(item)) {
+      continue;
+    }
+    const date = normalizeExtractedDate(row.date);
+    if (!date) {
+      continue;
+    }
+    const before = cleanText(row.before);
+    const after = cleanText(row.after);
+    const beforeNames = parseShareholderNames(before);
+    const afterNames = parseShareholderNames(after);
+    const beforeKeys = new Set(beforeNames.map(normalizeNameKey));
+    const afterKeys = new Set(afterNames.map(normalizeNameKey));
+    const joined = afterNames.filter((name) => !beforeKeys.has(normalizeNameKey(name)));
+    const left = beforeNames.filter((name) => !afterKeys.has(normalizeNameKey(name)));
+    if (joined.length === 0 && left.length === 0) {
+      continue;
+    }
+    records.push({ date, item, before, after, joined, left });
+  }
+  return records;
+}
+
+function parseShareholderNames(text: string): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const pattern = /(?:投资方|股东名称|股东|投资人)\s*[:：]\s*([^，,；;\s\[\]【】]+)/g;
+  let matched: RegExpExecArray | null;
+  while ((matched = pattern.exec(text)) !== null) {
+    const name = cleanText(matched[1]);
+    const key = normalizeNameKey(name);
+    if (name && key && !seen.has(key)) {
+      seen.add(key);
+      names.push(name);
+    }
+  }
+  if (names.length > 0) {
+    return names;
+  }
+  return parsePersonnelNames(text);
+}
+
+function normalizeNameKey(value: string): string {
+  return value.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
 }
 
 function parsePersonnelChangeRows(rows: ChangeRow[]): { records: PersonnelChangeRecord[]; warnings: string[] } {

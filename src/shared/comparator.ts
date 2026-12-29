@@ -7,6 +7,7 @@ import {
   analyzeCurrentAddressDraft,
   analyzeEquityAndControl,
   analyzeHistoricalAddresses,
+  analyzeMultiHopEquityPaths,
   analyzePublicEvents,
   buildPairAssessments,
 } from "./v2Rules";
@@ -104,6 +105,46 @@ export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.
       }
       evidence.push(...comparePair(firstPrepared, secondPrepared));
     }
+  }
+
+  const companyById = new Map(companies.map((company) => [company.id, company]));
+  for (const item of analyzeMultiHopEquityPaths(companies)) {
+    const left = companyById.get(item.companyIds[0]);
+    const right = companyById.get(item.companyIds[1]);
+    if (!left || !right) {
+      continue;
+    }
+    if (
+      evidence.some(
+        (existing) =>
+          existing.kind === "equityPath" &&
+          existing.companyIds.includes(left.id) &&
+          existing.companyIds.includes(right.id),
+      )
+    ) {
+      continue;
+    }
+    evidence.push(
+      makeEvidence({
+        companies: [left, right],
+        kind: item.draft.kind,
+        strength: item.draft.strength,
+        riskLevel: item.draft.riskLevel,
+        fieldLabel: item.draft.fieldLabel,
+        matchedValue: item.draft.matchedValue,
+        originalValues: item.draft.originalValues,
+        normalizedValues: item.draft.normalizedValues,
+        description: item.draft.description,
+        ruleId: item.draft.ruleId,
+        riskPriority: item.draft.riskPriority,
+        identityStatus: item.draft.identityStatus,
+        evidenceConfidence: item.draft.evidenceConfidence,
+        relationType: item.draft.relationType,
+        effectivePeriod: item.draft.effectivePeriod,
+        asOfPurchaseStatus: item.draft.asOfPurchaseStatus,
+        originalText: item.draft.originalText,
+      }),
+    );
   }
 
   const builtConclusion = buildComparisonConclusion(companies, evidence);

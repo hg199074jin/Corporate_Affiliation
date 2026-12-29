@@ -19,6 +19,15 @@ export interface ChangeRecord {
   after: string;
 }
 
+export interface ShareholderChangeRecord {
+  date: string;
+  item: string;
+  before: string;
+  after: string;
+  joined: string[];
+  left: string[];
+}
+
 export type ShareholderEntityType = "natural" | "legal" | "unknown";
 
 export interface ShareholderDetail {
@@ -158,6 +167,7 @@ export interface CompanyCapture {
   shareholders: string[];
   personnelChanges: PersonnelChangeRecord[];
   changeRecords: ChangeRecord[];
+  shareholderChanges?: ShareholderChangeRecord[];
   executives: Array<{ name: string; role: string | null }>;
   sourceUrl: string;
   capturedAt: number;

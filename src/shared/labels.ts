@@ -28,3 +28,13 @@ export const STATUS_ATTENTION_KIND_KEYWORDS: ReadonlyArray<readonly [StatusAtten
   ["abnormal", STATUS_ATTENTION_KIND_LABELS.abnormal],
   ["moveOut", STATUS_ATTENTION_KIND_LABELS.moveOut],
 ];
+
+export function findStatusAttentionMatch(
+  status: string | null | undefined,
+): readonly [StatusAttentionKind, string] | undefined {
+  if (!status) {
+    return undefined;
+  }
+
+  return STATUS_ATTENTION_KIND_KEYWORDS.find(([, label]) => status.includes(label));
+}

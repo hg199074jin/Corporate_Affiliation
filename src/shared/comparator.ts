@@ -1,5 +1,7 @@
 import { buildComparisonConclusion } from "./conclusion";
+import { getCompanyDisplayName } from "./format";
 import { getPhoneTail, normalizeAddressTokens, normalizeEmail, normalizePersonName, normalizePhoneList } from "./normalize";
+import { buildRoleIntervals, formatRoleInterval, type RoleInterval } from "./roleTimeline";
 import type { CompanyCapture, ComparisonResult, EvidenceItem, EvidenceKind, RiskLevel } from "./types";
 
 interface ComparablePerson {
@@ -18,7 +20,50 @@ interface PreparedCompany {
   normalizedEmails: string[];
   people: ComparablePerson[];
   addressTokens: string[];
+  roleIntervals: RoleInterval[];
 }
+
+const PUBLIC_EMAIL_DOMAINS = new Set([
+  "qq.com",
+  "foxmail.com",
+  "163.com",
+  "126.com",
+  "yeah.net",
+  "188.com",
+  "139.com",
+  "189.cn",
+  "21cn.com",
+  "sina.com",
+  "sina.cn",
+  "sohu.com",
+  "tom.com",
+  "aliyun.com",
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "msn.com",
+  "icloud.com",
+  "me.com",
+  "mac.com",
+  "aol.com",
+  "yahoo.com",
+  "yahoo.com.cn",
+  "yahoo.co.jp",
+  "protonmail.com",
+  "proton.me",
+  "pm.me",
+  "zoho.com",
+  "fastmail.com",
+  "gmx.com",
+  "mail.com",
+  "yandex.com",
+  "mail.ru",
+  "naver.com",
+  "daum.net",
+  "hanmail.net",
+]);
 
 export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.now()): ComparisonResult {
   const evidence: EvidenceItem[] = [];
@@ -84,12 +129,13 @@ function prepareCompany(company: CompanyCapture): PreparedCompany {
     normalizedEmails,
     people,
     addressTokens,
+    roleIntervals: buildRoleIntervals(company),
   };
 }
 
 function formatStatusAttentionDescription(company: CompanyCapture): string {
   const attention = company.statusAttention;
-  const companyName = company.shortName || company.companyName;
+  const companyName = getCompanyDisplayName(company);
   if (!attention) {
     return "";
   }
@@ -139,10 +185,141 @@ function comparePair(first: PreparedCompany, second: PreparedCompany): EvidenceI
 
   evidence.push(...comparePhones(first, second));
   evidence.push(...compareEmails(first, second));
-  evidence.push(...comparePeople(first, second, legalMatches ? firstLegal : ""));
+  const peopleEvidence = comparePeople(first, second, legalMatches ? firstLegal : "");
+  evidence.push(...peopleEvidence);
+  const currentMatchedKeys = new Set<string>();
+  if (legalMatches && first.company.legalRepresentative) {
+    currentMatchedKeys.add(normalizePersonName(first.company.legalRepresentative));
+  }
+  for (const item of peopleEvidence) {
+    currentMatchedKeys.add(normalizePersonName(item.matchedValue));
+  }
+  evidence.push(...compareHistoricalRoles(first, second, currentMatchedKeys));
   evidence.push(...compareAddresses(first, second));
 
   return evidence;
+}
+
+interface RoleOverlapResult {
+  kind: "none" | "definite" | "possible";
+  start: string | null;
+  end: string | null;
+}
+
+function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany, currentMatchedKeys: Set<string>): EvidenceItem[] {
+  const evidence: EvidenceItem[] = [];
+  const firstByPerson = groupRoleIntervals(first.roleIntervals);
+  const secondByPerson = groupRoleIntervals(second.roleIntervals);
+
+  for (const [personKey, firstIntervals] of firstByPerson) {
+    if (currentMatchedKeys.has(personKey)) {
+      continue;
+    }
+    const secondIntervals = secondByPerson.get(personKey);
+    if (!secondIntervals) {
+      continue;
+    }
+
+    const definitePairs: Array<{ first: RoleInterval; second: RoleInterval; start: string | null; end: string | null }> = [];
+    const possiblePairs: Array<{ first: RoleInterval; second: RoleInterval; start: string | null; end: string | null }> = [];
+    for (const left of firstIntervals) {
+      for (const right of secondIntervals) {
+        const overlap = evaluateRoleOverlap(left, right);
+        if (overlap.kind === "definite") {
+          definitePairs.push({ first: left, second: right, ...overlap });
+        } else if (overlap.kind === "possible") {
+          possiblePairs.push({ first: left, second: right, ...overlap });
+        }
+      }
+    }
+
+    const isDefinite = definitePairs.length > 0;
+    const chosen = isDefinite ? definitePairs : possiblePairs;
+    if (chosen.length === 0) {
+      continue;
+    }
+
+    const involvedFirst = uniqueRoleIntervals(chosen.map((pair) => pair.first));
+    const involvedSecond = uniqueRoleIntervals(chosen.map((pair) => pair.second));
+    const firstSummary = involvedFirst.map(formatRoleInterval).join("；");
+    const secondSummary = involvedSecond.map(formatRoleInterval).join("；");
+    const ranges = Array.from(
+      new Set(chosen.map((pair) => `${pair.start ?? "起始未公示"} 至 ${pair.end ?? "至今"}`)),
+    );
+    const name = involvedFirst[0]?.name ?? involvedSecond[0]?.name ?? personKey;
+    const base = `${name}在${getCompanyDisplayName(first.company)}任${firstSummary}，在${getCompanyDisplayName(second.company)}任${secondSummary}`;
+    const description = isDefinite
+      ? `${base}；重叠期：${ranges.join("、")}（以公示变更日期为界）`
+      : `${base}；任职起始日期未公示，可能重叠区间：${ranges.join("、")}，建议核实同期任职情况`;
+
+    evidence.push(
+      makeEvidence({
+        kind: isDefinite ? "historicalOverlap" : "historicalOverlapPossible",
+        strength: isDefinite ? "strong" : "suspicious",
+        riskLevel: isDefinite ? "high" : "low",
+        companies: [first.company, second.company],
+        fieldLabel: isDefinite ? "历史同期任职" : "历史任职待核实",
+        matchedValue: name,
+        originalValues: [firstSummary, secondSummary],
+        normalizedValues: [personKey],
+        description,
+      }),
+    );
+  }
+
+  return evidence;
+}
+
+function groupRoleIntervals(intervals: RoleInterval[]): Map<string, RoleInterval[]> {
+  const grouped = new Map<string, RoleInterval[]>();
+  for (const interval of intervals) {
+    const existing = grouped.get(interval.personKey);
+    if (existing) {
+      existing.push(interval);
+    } else {
+      grouped.set(interval.personKey, [interval]);
+    }
+  }
+  return grouped;
+}
+
+function uniqueRoleIntervals(intervals: RoleInterval[]): RoleInterval[] {
+  const seen = new Set<string>();
+  const results: RoleInterval[] = [];
+  for (const interval of intervals) {
+    const key = `${interval.personKey}|${interval.roleLabel}|${interval.startDate ?? ""}|${interval.endDate ?? ""}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      results.push(interval);
+    }
+  }
+  return results;
+}
+
+function evaluateRoleOverlap(left: RoleInterval, right: RoleInterval): RoleOverlapResult {
+  let minEnd: string | null;
+  if (left.endDate === null) {
+    minEnd = right.endDate;
+  } else if (right.endDate === null) {
+    minEnd = left.endDate;
+  } else {
+    minEnd = left.endDate <= right.endDate ? left.endDate : right.endDate;
+  }
+
+  let knownLower: string | null;
+  if (left.startDate !== null && right.startDate !== null) {
+    knownLower = left.startDate >= right.startDate ? left.startDate : right.startDate;
+  } else {
+    knownLower = left.startDate ?? right.startDate;
+  }
+
+  if (knownLower !== null && minEnd !== null && knownLower >= minEnd) {
+    return { kind: "none", start: knownLower, end: minEnd };
+  }
+  if (left.startDate !== null && right.startDate !== null) {
+    return { kind: "definite", start: knownLower, end: minEnd };
+  }
+  return { kind: "possible", start: knownLower, end: minEnd };
 }
 
 function comparePhones(first: PreparedCompany, second: PreparedCompany): EvidenceItem[] {
@@ -219,7 +396,47 @@ function compareEmails(first: PreparedCompany, second: PreparedCompany): Evidenc
     );
   }
 
+  const firstDomains = Array.from(new Set(first.normalizedEmails.map(emailDomain).filter(Boolean)));
+  for (const domain of firstDomains) {
+    if (isPublicEmailDomain(domain)) {
+      continue;
+    }
+    const hasDifferentMailboxes = first.normalizedEmails.some(
+      (left) =>
+        emailDomain(left) === domain &&
+        second.normalizedEmails.some((right) => emailDomain(right) === domain && right !== left),
+    );
+    if (!hasDifferentMailboxes) {
+      continue;
+    }
+
+    evidence.push(
+      makeEvidence({
+        kind: "emailDomain",
+        strength: "suspicious",
+        riskLevel: "low",
+        companies: [first.company, second.company],
+        fieldLabel: "邮箱域名",
+        matchedValue: domain,
+        originalValues: [first.originalEmails.join("、"), second.originalEmails.join("、")],
+        normalizedValues: [domain],
+        description: `两家企业存在相同邮箱域名（${domain}），但具体邮箱不同，需结合业务核实`,
+      }),
+    );
+  }
+
   return evidence;
+}
+
+function emailDomain(email: string): string {
+  return email.split("@")[1] ?? "";
+}
+
+function isPublicEmailDomain(domain: string): boolean {
+  const normalized = domain.toLowerCase();
+  return Array.from(PUBLIC_EMAIL_DOMAINS).some(
+    (publicDomain) => normalized === publicDomain || normalized.endsWith(`.${publicDomain}`),
+  );
 }
 
 function comparePeople(first: PreparedCompany, second: PreparedCompany, alreadyMatchedLegalName: string): EvidenceItem[] {
@@ -318,15 +535,11 @@ function formatPersonMatchDescription(
   secondCompany: CompanyCapture,
   secondPerson: ComparablePerson,
 ): string {
-  return `${companyShortName(firstCompany)}（${firstPerson.role}）与${companyShortName(secondCompany)}（${secondPerson.role}）姓名一致：${firstPerson.original}`;
+  return `${getCompanyDisplayName(firstCompany)}（${firstPerson.role}）与${getCompanyDisplayName(secondCompany)}（${secondPerson.role}）姓名一致：${firstPerson.original}`;
 }
 
 function formatPersonOriginalValue(person: ComparablePerson): string {
   return `${person.original}（${person.role}）`;
-}
-
-function companyShortName(company: CompanyCapture): string {
-  return company.shortName || company.companyName;
 }
 
 function collectOriginalEmails(company: CompanyCapture): string[] {

@@ -7,6 +7,7 @@ import {
   activeCompanyWithTwoPhones,
   cancelledCompanyWithCancellationDate,
 } from "../fixtures/companyData";
+import { companyAWithHistoricalCfo, companyBWithCurrentSupervisor } from "../fixtures/historicalRoleData";
 
 const result = compareCompanies([
   activeCompanyWithTwoPhones,
@@ -56,8 +57,72 @@ describe("Excel export", () => {
     const judgmentTypes = evidenceRows.map((row) => String(row["判断类型"]));
 
     expect(judgmentTypes.some((value) => value === "强命中")).toBe(true);
+    expect(judgmentTypes.some((value) => value === "未命中")).toBe(true);
     expect(judgmentTypes.some((value) => value === "高度关注")).toBe(true);
     expect(judgmentTypes.every((value) => /^(强命中|疑似命中|高度关注|字段缺失|未命中)$/.test(value))).toBe(true);
+  });
+
+  it("maps each evidence row source page to the matching company URL", () => {
+    const evidenceRows = rows("证据明细");
+    const firstRow = evidenceRows.find(
+      (row) => row["比对字段"] === "联系电话" && row["涉及企业"] === activeCompanyWithTwoPhones.companyName,
+    );
+    const secondRow = evidenceRows.find(
+      (row) => row["比对字段"] === "联系电话" && row["涉及企业"] === activeCompanyWithMatchingPhone.companyName,
+    );
+
+    expect(firstRow?.["来源页面"]).toBe(activeCompanyWithTwoPhones.sourceUrl);
+    expect(secondRow?.["来源页面"]).toBe(activeCompanyWithMatchingPhone.sourceUrl);
+  });
+
+  it("emits 未命中 and 字段缺失 rows for uncompared and missing fields", () => {
+    const sparse = {
+      ...activeCompanyWithTwoPhones,
+      id: "company-sparse",
+      companyName: "缺失字段测试有限公司",
+      shortName: "缺失测试",
+      legalRepresentative: null,
+      address: null,
+      phones: [],
+      email: null,
+      emails: [],
+      executives: [],
+      shareholders: [],
+    };
+    const workbook = buildComparisonWorkbook(compareCompanies([sparse, cancelledCompanyWithCancellationDate], 2000));
+    const evidenceRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets["证据明细"], { defval: "" });
+    const sparseRows = evidenceRows.filter((row) => row["涉及企业"] === sparse.companyName);
+    const missingRow = sparseRows.find((row) => row["比对字段"] === "注册地址");
+
+    expect(missingRow?.["判断类型"]).toBe("字段缺失");
+    expect(missingRow?.["来源页面"]).toBe(sparse.sourceUrl);
+    expect(sparseRows.some((row) => row["判断类型"] === "未命中")).toBe(true);
+  });
+
+  it("exports historical overlap evidence rows and personnel change summaries", () => {
+    const histResult = compareCompanies([companyAWithHistoricalCfo, companyBWithCurrentSupervisor], 4000);
+    const workbook = buildComparisonWorkbook(histResult);
+    const evidenceRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets["证据明细"], { defval: "" });
+    const hitRow = evidenceRows.find((row) => row["比对字段"] === "历史同期任职");
+
+    expect(hitRow).toBeDefined();
+    expect(hitRow?.["判断类型"]).toBe("强命中");
+    expect(hitRow?.["来源页面"]).toBe(companyAWithHistoricalCfo.sourceUrl);
+    expect(String(hitRow?.["命中说明"])).toContain("监事");
+
+    const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets["原始采集数据"], { defval: "" });
+    const rawA = rawRows.find((row) => row["企业名称"] === companyAWithHistoricalCfo.companyName);
+    expect(String(rawA?.["历史人员变更"])).toContain("财务负责人");
+    expect(String(rawA?.["历史人员变更"])).toContain("甲");
+
+    const misleadingNotHits = evidenceRows.filter(
+      (row) =>
+        row["比对字段"] === "人员/股东" &&
+        row["判断类型"] === "未命中" &&
+        (row["涉及企业"] === companyAWithHistoricalCfo.companyName ||
+          row["涉及企业"] === companyBWithCurrentSupervisor.companyName),
+    );
+    expect(misleadingNotHits).toHaveLength(0);
   });
 
   it("uses long table structure for evidence detail across companies", () => {
@@ -70,6 +135,7 @@ describe("Excel export", () => {
     const rawRows = rows("原始采集数据");
 
     expect(rawRows[0]["联系电话列表"]).toBe(activeCompanyWithTwoPhones.phones.join("、"));
+    expect(rawRows[0]["成立日期"]).toBe(activeCompanyWithTwoPhones.establishmentDate);
   });
 
   it("includes high-attention status evidence in 高度关注事项", () => {

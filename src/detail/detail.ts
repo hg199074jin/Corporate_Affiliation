@@ -1,6 +1,6 @@
 import "./detail.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
-import { escapeHtml, formatDateTime, getEmails, truncate } from "../shared/format";
+import { escapeHtml, formatDateTime, formatPersonnelChange, formatPersonnelChanges, getEmails, truncate } from "../shared/format";
 import { RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
 import type {
   ComparisonResult,
@@ -134,6 +134,7 @@ function renderCompanyCard(company: CompanyCapture): string {
       </div>
       <dl class="company-info">
         <div><dt>法定代表人</dt><dd>${escapeHtml(company.legalRepresentative ?? "未采集")}</dd></div>
+        <div><dt>成立日期</dt><dd>${escapeHtml(company.establishmentDate ?? "未采集")}</dd></div>
         <div><dt>联系电话</dt><dd>${escapeHtml(company.phones.join("、") || "未采集")}</dd></div>
         <div><dt>邮箱</dt><dd>${escapeHtml(emails || "未采集")}</dd></div>
         <div><dt>股东名称</dt><dd>${escapeHtml(shareholders || "未采集")}</dd></div>
@@ -142,8 +143,22 @@ function renderCompanyCard(company: CompanyCapture): string {
         <div class="full"><dt>来源 URL</dt><dd><a href="${escapeHtml(company.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(company.sourceUrl)}</a></dd></div>
         <div class="full"><dt>采集时间</dt><dd>${escapeHtml(formatDateTime(company.capturedAt))}</dd></div>
       </dl>
+      ${renderPersonnelChanges(company)}
       <div class="chip-row">${statusChip}${missingChips}${warningChips}</div>
     </article>
+  `;
+}
+
+function renderPersonnelChanges(company: CompanyCapture): string {
+  const records = company.personnelChanges ?? [];
+  if (records.length === 0) {
+    return "";
+  }
+  return `
+    <div class="personnel-changes">
+      <h4>历史人员变更（${records.length} 条）</h4>
+      <ul>${records.map((record) => `<li>${escapeHtml(formatPersonnelChange(record))}</li>`).join("")}</ul>
+    </div>
   `;
 }
 
@@ -170,7 +185,7 @@ function renderEvidenceTable(evidence: EvidenceItem[]): string {
 
 function renderRawTable(companies: CompanyCapture[]): string {
   if (companies.length === 0) {
-    return '<tr><td colspan="9" class="empty-cell">暂无数据</td></tr>';
+    return '<tr><td colspan="13" class="empty-cell">暂无数据</td></tr>';
   }
 
   return companies
@@ -179,7 +194,10 @@ function renderRawTable(companies: CompanyCapture[]): string {
         <tr>
           <td>${escapeHtml(company.companyName)}</td>
           <td>${escapeHtml(company.status ?? "-")}</td>
+          <td>${escapeHtml(company.establishmentDate ?? "-")}</td>
+          <td>${escapeHtml(company.statusAttention?.date ?? "-")}</td>
           <td>${escapeHtml(company.legalRepresentative ?? "-")}</td>
+          <td>${escapeHtml(company.address ?? "-")}</td>
           <td>${escapeHtml(company.phones.join("、") || "-")}</td>
           <td>${escapeHtml(getEmails(company).join("、") || "-")}</td>
           <td>${escapeHtml((company.shareholders ?? []).join("、") || "-")}</td>
@@ -188,6 +206,7 @@ function renderRawTable(companies: CompanyCapture[]): string {
               .map((person) => `${person.name}${person.role ? `（${person.role}）` : ""}`)
               .join("、") || "-",
           )}</td>
+          <td>${escapeHtml(formatPersonnelChanges(company.personnelChanges) || "-")}</td>
           <td><a href="${escapeHtml(company.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(truncate(company.sourceUrl, 40))}</a></td>
           <td>${escapeHtml(formatDateTime(company.capturedAt))}</td>
         </tr>

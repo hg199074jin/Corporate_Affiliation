@@ -1,12 +1,12 @@
 import { riskbirdLabelKeywords, riskbirdSelectors } from "./riskbirdSelectors";
-import { STATUS_ATTENTION_KIND_KEYWORDS } from "../shared/labels";
-import { makeCompanyShortName, normalizePhoneList } from "../shared/normalize";
-import type { CompanyCapture, StatusAttention } from "../shared/types";
+import { findStatusAttentionMatch } from "../shared/labels";
+import { makeCompanyShortName, normalizePersonName, normalizePhoneList } from "../shared/normalize";
+import type { ChangeRecord, CompanyCapture, PersonnelChangeRecord, PersonnelRoleCategory, StatusAttention } from "../shared/types";
 
 const REQUIRED_FIELDS: Array<keyof Pick<
   CompanyCapture,
-  "companyName" | "status" | "legalRepresentative" | "address" | "phones" | "email" | "executives"
->> = ["companyName", "status", "legalRepresentative", "address", "phones", "email", "executives"];
+  "companyName" | "status" | "establishmentDate" | "legalRepresentative" | "address" | "phones" | "email" | "executives"
+>> = ["companyName", "status", "establishmentDate", "legalRepresentative", "address", "phones", "email", "executives"];
 const PHONE_MATCH_PATTERN = /(?:\+?86\s*)?(?:1(?:3\d|4[5-9]|5\d|6\d|7\d|8\d|9\d)\d{8}|0\d{2,4}[-\s]\d[\d\-*]{5,})/g;
 const PHONE_DETECTION_PATTERN = /(?:\+?86\s*)?(?:1(?:3\d|4[5-9]|5\d|6\d|7\d|8\d|9\d)\d{8}|0\d{2,4}[-\s]\d[\d\-*]{5,})/;
 const EMAIL_MATCH_PATTERN =
@@ -14,12 +14,28 @@ const EMAIL_MATCH_PATTERN =
 const EMAIL_DETECTION_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+?\.(?:com\.cn|com|cn|net|org|edu|gov)/i;
 const DYNAMIC_SECTION_SETTLE_TIMEOUT_MS = 5000;
 const DYNAMIC_SECTION_POLL_MS = 250;
+const MORE_TRIGGER_PATTERN = /^更多\s*\d*$/;
 
-export function extractRiskbirdCompany(document: Document, capturedAt = Date.now()): CompanyCapture {
+export interface PreparedPersonnelChanges {
+  records: PersonnelChangeRecord[];
+  changeRecords: ChangeRecord[];
+  warnings: string[];
+}
+
+export function extractRiskbirdCompany(
+  document: Document,
+  capturedAt = Date.now(),
+  preparedPersonnelChanges?: PreparedPersonnelChanges,
+): CompanyCapture {
   const sourceUrl = document.location.href;
   const pageText = getPageText(document);
-  const companyName = getFirstText(document, riskbirdSelectors.companyName) || extractCompanyNameFromText(pageText);
-  const structuredStatus = normalizeStatusText(extractByLabels(document, riskbirdLabelKeywords.status));
+  const companyName =
+    extractCompanyNameFromHeader(document) ||
+    getFirstText(document, riskbirdSelectors.companyName) ||
+    extractCompanyNameFromText(pageText);
+  const structuredStatus =
+    normalizeStatusText(getFirstText(document, riskbirdSelectors.statusChip)) ||
+    normalizeStatusText(extractByLabels(document, riskbirdLabelKeywords.status));
   const status = structuredStatus || normalizeStatusText(extractTextValue(pageText, riskbirdLabelKeywords.status));
   const legalRepresentative =
     normalizePersonText(extractByLabels(document, riskbirdLabelKeywords.legalRepresentative)) ||
@@ -31,6 +47,8 @@ export function extractRiskbirdCompany(document: Document, capturedAt = Date.now
   const shareholders = extractShareholders(document);
   const executives = extractExecutives(document);
   const statusAttention = parseStatusAttention(status, pageText);
+  const establishmentDate = extractEstablishmentDate(document, pageText);
+  const personnelChanges = preparedPersonnelChanges ?? extractPersonnelChangesFromDocument(document);
 
   const capture: CompanyCapture = {
     id: makeCaptureId(sourceUrl, companyName),
@@ -38,17 +56,20 @@ export function extractRiskbirdCompany(document: Document, capturedAt = Date.now
     shortName: makeCompanyShortName(companyName),
     status: status || null,
     statusAttention,
+    establishmentDate,
     legalRepresentative: legalRepresentative || null,
     address: address || null,
     phones: phoneResult.phones,
     email,
     emails,
     shareholders,
+    personnelChanges: personnelChanges.records,
+    changeRecords: personnelChanges.changeRecords ?? [],
     executives,
     sourceUrl,
     capturedAt,
     missingFields: [],
-    warnings: phoneResult.warnings,
+    warnings: Array.from(new Set([...phoneResult.warnings, ...personnelChanges.warnings])),
   };
 
   capture.missingFields = REQUIRED_FIELDS.filter((field) => {
@@ -101,7 +122,10 @@ export async function expandRiskbirdPhoneMenus(document: Document, waitMs = 120)
   );
   const candidates = Array.from(document.querySelectorAll<HTMLElement>("button, a, span, div")).filter((element) => {
     const text = cleanText(element.textContent);
-    return /^更多\s*\d*$/.test(text) || text.includes("更多");
+    if (!MORE_TRIGGER_PATTERN.test(text)) {
+      return false;
+    }
+    return !Array.from(element.children).some((child) => MORE_TRIGGER_PATTERN.test(cleanText(child.textContent)));
   });
 
   for (const candidate of candidates) {
@@ -125,10 +149,17 @@ export async function expandRiskbirdPhoneMenus(document: Document, waitMs = 120)
     const textChanged = Boolean(before && before.text !== text);
 
     if (isNewPopover || becameVisible || textChanged) {
-      if (containsPhoneNumber(text)) {
+      const structuredValues = getStructuredPopoverValues(popover);
+      const hasPhone = structuredValues
+        ? structuredValues.some((value) => isValidExtractedPhone(value))
+        : containsPhoneNumber(text);
+      const hasEmail = structuredValues
+        ? structuredValues.some((value) => EMAIL_DETECTION_PATTERN.test(value))
+        : containsEmail(text);
+      if (hasPhone) {
         popover.setAttribute("data-riskbird-expanded-phone-popover", "true");
       }
-      if (containsEmail(text)) {
+      if (hasEmail) {
         popover.setAttribute("data-riskbird-expanded-email-popover", "true");
       }
     }
@@ -147,7 +178,7 @@ function findDynamicSectionTargets(document: Document): Element[] {
   ];
   const directTargets = selectors.flatMap((selector) => Array.from(document.querySelectorAll(selector)));
   const titledTargets = Array.from(document.querySelectorAll(".xs-data-module-header-title, h2, h3")).filter((element) =>
-    /股东|高级职员|主要人员/.test(cleanText(element.textContent)),
+    /股东|高级职员|主要人员|变更信息/.test(cleanText(element.textContent)),
   );
 
   return Array.from(new Set([...directTargets, ...titledTargets]));
@@ -203,6 +234,24 @@ function getFirstText(document: Document, selectors: readonly string[]): string 
   return "";
 }
 
+function extractCompanyNameFromHeader(document: Document): string {
+  for (const selector of riskbirdSelectors.companyNameHeader) {
+    const element = document.querySelector(selector);
+    if (!element) {
+      continue;
+    }
+    const directText = Array.from(element.childNodes)
+      .filter((node) => node.nodeType === 3)
+      .map((node) => node.textContent ?? "")
+      .join(" ");
+    const cleaned = cleanText(directText);
+    if (cleaned) {
+      return cleaned;
+    }
+  }
+  return "";
+}
+
 function extractByLabels(document: Document, labels: readonly string[]): string {
   const rows = Array.from(document.querySelectorAll(".field-row, li, tr, div"));
 
@@ -238,6 +287,34 @@ function extractByLabels(document: Document, labels: readonly string[]): string 
   }
 
   return "";
+}
+
+function extractEstablishmentDate(document: Document, pageText: string): string | null {
+  const labelElements = Array.from(document.querySelectorAll<HTMLElement>("th, td, dt, .label"));
+  for (const labelElement of labelElements) {
+    const labelText = cleanText(labelElement.textContent);
+    if (!riskbirdLabelKeywords.establishmentDate.some((label) => labelText === label)) {
+      continue;
+    }
+    const valueElement = labelElement.nextElementSibling;
+    if (!valueElement) {
+      continue;
+    }
+    const normalized = normalizeExtractedDate(cleanupFieldValue(cleanText(valueElement.textContent), []));
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  return normalizeExtractedDate(extractTextValue(pageText, riskbirdLabelKeywords.establishmentDate));
+}
+
+function normalizeExtractedDate(value: string): string | null {
+  const matched = cleanText(value).match(/(\d{4})[-./年](\d{1,2})[-./月](\d{1,2})/);
+  if (!matched) {
+    return null;
+  }
+  return `${matched[1]}-${matched[2].padStart(2, "0")}-${matched[3].padStart(2, "0")}`;
 }
 
 function extractEmails(document: Document, pageText: string): string[] {
@@ -278,19 +355,36 @@ function extractPhones(document: Document): { phones: string[]; warnings: string
 }
 
 function extractPhonePopoverTexts(document: Document): string[] {
-  return Array.from(document.querySelectorAll('[data-riskbird-expanded-phone-popover="true"]'))
-    .map((element) => cleanText(element.textContent))
-    .filter((text) => Boolean(text));
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-riskbird-expanded-phone-popover="true"]')).flatMap(
+    getPopoverTextValues,
+  );
 }
 
 function extractEmailPopoverTexts(document: Document): string[] {
-  return Array.from(document.querySelectorAll('[data-riskbird-expanded-email-popover="true"]'))
-    .map((element) => cleanText(element.textContent))
-    .filter((text) => Boolean(text));
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-riskbird-expanded-email-popover="true"]')).flatMap(
+    getPopoverTextValues,
+  );
+}
+
+function getStructuredPopoverValues(element: HTMLElement): string[] | null {
+  const valueElements = Array.from(element.querySelectorAll<HTMLElement>(".contact-table .value-text"));
+  if (valueElements.length === 0) {
+    return null;
+  }
+  return valueElements.map((valueElement) => cleanText(valueElement.textContent)).filter(Boolean);
+}
+
+function getPopoverTextValues(element: HTMLElement): string[] {
+  const structuredValues = getStructuredPopoverValues(element);
+  if (structuredValues) {
+    return structuredValues;
+  }
+  const text = cleanText(element.textContent);
+  return text ? [text] : [];
 }
 
 function getPhonePopoverElements(document: Document): HTMLElement[] {
-  return Array.from(
+  const legacyPopovers = Array.from(
     document.querySelectorAll<HTMLElement>(
       [
         '[role="tooltip"]',
@@ -304,6 +398,11 @@ function getPhonePopoverElements(document: Document): HTMLElement[] {
       ].join(","),
     ),
   );
+  const contactDialogs = Array.from(document.querySelectorAll<HTMLElement>(".el-overlay")).filter(
+    (element) => element.querySelector(".contact-table") !== null,
+  );
+
+  return Array.from(new Set([...legacyPopovers, ...contactDialogs]));
 }
 
 function isEnterprisePhoneMoreContext(text: string): boolean {
@@ -555,7 +654,7 @@ function parseStatusAttention(status: string, pageText = ""): StatusAttention | 
     return null;
   }
 
-  const matched = STATUS_ATTENTION_KIND_KEYWORDS.find(([, label]) => status.includes(label));
+  const matched = findStatusAttentionMatch(status);
   if (!matched) {
     return null;
   }
@@ -594,10 +693,319 @@ function normalizeDateText(value: string): string {
   return value.replace(/[./]/g, "-").replace(/年|月/g, "-").replace(/-$/, "");
 }
 
+interface ChangeTableInfo {
+  table: HTMLTableElement;
+  dateIndex: number;
+  itemIndex: number;
+  beforeIndex: number;
+  afterIndex: number;
+}
+
+interface ChangeRow {
+  date: string;
+  item: string;
+  before: string;
+  after: string;
+}
+
+export function extractPersonnelChangesFromDocument(document: Document): PreparedPersonnelChanges {
+  const changeTable = findChangeTable(document);
+  if (!changeTable) {
+    return { records: [], changeRecords: [], warnings: [] };
+  }
+  const rows = dedupeChangeRows(readChangeRows(changeTable));
+  const parsed = parsePersonnelChangeRows(rows);
+  return { ...parsed, changeRecords: buildRetainedChangeRecords(rows) };
+}
+
+export async function collectRiskbirdPersonnelChanges(
+  document: Document,
+  waitMs = 120,
+): Promise<PreparedPersonnelChanges> {
+  const changeTable = findChangeTable(document);
+  if (!changeTable) {
+    return { records: [], changeRecords: [], warnings: [] };
+  }
+
+  const scope: ParentNode = changeTable.table.closest(".xs-data-module-box") ?? document;
+  const pages = Array.from(
+    new Set(
+      Array.from(scope.querySelectorAll<HTMLElement>(".el-pager li.number"))
+        .map((button) => cleanText(button.textContent))
+        .filter(Boolean),
+    ),
+  ).sort((left, right) => Number(left) - Number(right));
+  const warnings: string[] = [];
+  const collectedRows: ChangeRow[] = [];
+
+  await waitForChangeRows(changeTable, waitMs > 0 ? 1500 : 0);
+
+  if (pages.length <= 1) {
+    await expandFoldedChangeCells(changeTable.table, waitMs);
+    const rows = dedupeChangeRows(readChangeRows(changeTable));
+    const parsed = parsePersonnelChangeRows(rows);
+    return { ...parsed, changeRecords: buildRetainedChangeRecords(rows) };
+  }
+
+  const originalPage = getActiveChangePage(scope) ?? pages[0];
+  for (const page of pages) {
+    if (getActiveChangePage(scope) !== page) {
+      const button = findChangePageButton(scope, page);
+      if (!button) {
+        warnings.push(`变更信息分页 ${page} 不可点击，采集可能不完整`);
+        continue;
+      }
+      const previousSignature = changeRowsSignature(changeTable);
+      button.click();
+      const ready = await waitForChangePage(scope, changeTable, page, previousSignature, waitMs > 0 ? 2000 : 0);
+      if (!ready) {
+        warnings.push("变更信息分页加载超时，采集可能不完整");
+        continue;
+      }
+      if (waitMs > 0) {
+        await wait(waitMs);
+      }
+    }
+    await expandFoldedChangeCells(changeTable.table, waitMs);
+    collectedRows.push(...readChangeRows(changeTable));
+  }
+
+  if (getActiveChangePage(scope) !== originalPage) {
+    const originalButton = findChangePageButton(scope, originalPage);
+    if (originalButton) {
+      const previousSignature = changeRowsSignature(changeTable);
+      originalButton.click();
+      await waitForChangePage(scope, changeTable, originalPage, previousSignature, waitMs > 0 ? 1500 : 0);
+    }
+  }
+
+  const rows = dedupeChangeRows(collectedRows);
+  const parsed = parsePersonnelChangeRows(rows);
+  return {
+    records: parsed.records,
+    changeRecords: buildRetainedChangeRecords(rows),
+    warnings: Array.from(new Set([...warnings, ...parsed.warnings])),
+  };
+}
+
+function findChangeTable(document: Document): ChangeTableInfo | null {
+  for (const table of Array.from(document.querySelectorAll<HTMLTableElement>("table"))) {
+    const headers = getTableHeaders(table);
+    const dateIndex = headers.findIndex((header) => header.includes("变更日期"));
+    const itemIndex = headers.findIndex((header) => header.includes("变更事项"));
+    const beforeIndex = headers.findIndex((header) => header === "变更前");
+    const afterIndex = headers.findIndex((header) => header === "变更后");
+    if (dateIndex >= 0 && itemIndex >= 0 && beforeIndex >= 0 && afterIndex >= 0) {
+      return { table, dateIndex, itemIndex, beforeIndex, afterIndex };
+    }
+  }
+  return null;
+}
+
+function readChangeRows(info: ChangeTableInfo): ChangeRow[] {
+  return Array.from(info.table.querySelectorAll("tbody tr"))
+    .map((row) => {
+      const cells = Array.from(row.querySelectorAll("td, th")).map(readChangeCellText);
+      return {
+        date: cells[info.dateIndex] ?? "",
+        item: cells[info.itemIndex] ?? "",
+        before: cells[info.beforeIndex] ?? "",
+        after: cells[info.afterIndex] ?? "",
+      };
+    })
+    .filter((row) => row.date || row.item || row.before || row.after);
+}
+
+function readChangeCellText(cell: Element): string {
+  const clone = cell.cloneNode(true) as Element;
+  for (const button of Array.from(clone.querySelectorAll(".td-box-more-btn"))) {
+    button.remove();
+  }
+  return cleanText(clone.textContent);
+}
+
+function getActiveChangePage(scope: ParentNode): string | null {
+  const active = scope.querySelector<HTMLElement>(".el-pager li.is-active");
+  return active ? cleanText(active.textContent) : null;
+}
+
+function findChangePageButton(scope: ParentNode, page: string): HTMLElement | undefined {
+  return Array.from(scope.querySelectorAll<HTMLElement>(".el-pager li.number")).find(
+    (button) => cleanText(button.textContent) === page,
+  );
+}
+
+function changeRowsSignature(info: ChangeTableInfo): string {
+  return readChangeRows(info)
+    .map((row) => [row.date, row.item, row.before, row.after].join("|"))
+    .join("||");
+}
+
+async function waitForChangeRows(info: ChangeTableInfo, timeoutMs: number): Promise<boolean> {
+  if (readChangeRows(info).length > 0) {
+    return true;
+  }
+  if (timeoutMs <= 0) {
+    return false;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    if (readChangeRows(info).length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function waitForChangePage(
+  scope: ParentNode,
+  info: ChangeTableInfo,
+  page: string,
+  previousSignature: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const matches = (): boolean =>
+    getActiveChangePage(scope) === page && changeRowsSignature(info) !== previousSignature;
+  if (matches()) {
+    return true;
+  }
+  if (timeoutMs <= 0) {
+    return false;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    if (matches()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function expandFoldedChangeCells(table: HTMLTableElement, waitMs: number): Promise<void> {
+  const buttons = Array.from(table.querySelectorAll<HTMLElement>(".td-box-more-btn")).filter((button) =>
+    cleanText(button.textContent).includes("展开"),
+  );
+  if (buttons.length === 0) {
+    return;
+  }
+  for (const button of buttons) {
+    button.click();
+  }
+  if (waitMs > 0) {
+    await wait(waitMs);
+  }
+}
+
+function dedupeChangeRows(rows: ChangeRow[]): ChangeRow[] {
+  const seen = new Set<string>();
+  const results: ChangeRow[] = [];
+  for (const row of rows) {
+    const key = `${row.date}|${row.item}|${row.before}|${row.after}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      results.push(row);
+    }
+  }
+  return results;
+}
+
+function buildRetainedChangeRecords(rows: ChangeRow[]): ChangeRecord[] {
+  return rows
+    .filter((row) => {
+      const item = cleanText(row.item);
+      return classifyPersonnelRole(item) !== null || /住所|地址|经营场所/.test(item);
+    })
+    .map((row) => ({
+      date: normalizeExtractedDate(row.date) ?? cleanText(row.date),
+      item: cleanText(row.item),
+      before: cleanText(row.before),
+      after: cleanText(row.after),
+    }));
+}
+
+function parsePersonnelChangeRows(rows: ChangeRow[]): { records: PersonnelChangeRecord[]; warnings: string[] } {
+  const records: PersonnelChangeRecord[] = [];
+  const warnings: string[] = [];
+  for (const row of rows) {
+    const item = cleanText(row.item);
+    const role = classifyPersonnelRole(item);
+    if (!role) {
+      continue;
+    }
+    const date = normalizeExtractedDate(row.date);
+    if (!date) {
+      warnings.push(`变更信息日期无法识别：${item}`);
+      continue;
+    }
+    const before = cleanText(row.before);
+    const after = cleanText(row.after);
+    const beforeNames = parsePersonnelNames(before);
+    const afterNames = parsePersonnelNames(after);
+    const beforeKeys = new Set(beforeNames.map(normalizePersonName));
+    const afterKeys = new Set(afterNames.map(normalizePersonName));
+    const joined = afterNames.filter((name) => !beforeKeys.has(normalizePersonName(name)));
+    const left = beforeNames.filter((name) => !afterKeys.has(normalizePersonName(name)));
+    if (beforeNames.length === 0 && afterNames.length === 0) {
+      warnings.push(`变更信息内容无法解析：${date} ${item}`);
+    }
+    records.push({ date, item, role, before, after, joined, left });
+  }
+  return { records, warnings };
+}
+
+function classifyPersonnelRole(item: string): PersonnelRoleCategory | null {
+  if (item.includes("财务负责人")) {
+    return "财务负责人";
+  }
+  if (item.includes("法定代表人") || item.includes("负责人")) {
+    return "法定代表人";
+  }
+  if (item.includes("主要人员") || /董事|监事|经理/.test(item)) {
+    return "主要人员";
+  }
+  return null;
+}
+
+function parsePersonnelNames(text: string): string[] {
+  const cleaned = cleanText(text).replace(/[\[【（(]\s*(?:退出|新增)\s*[\]】）)]/g, " ");
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const rawToken of cleaned.split(/[\s,，、;；]+/)) {
+    const token = rawToken.replace(/^[：:]+|[：:]+$/g, "").trim();
+    if (!token || ["退出", "新增", "无", "暂无", "未知", "不适用"].includes(token)) {
+      continue;
+    }
+    if (!/^[\u4e00-\u9fa5A-Za-z·]{1,20}$/.test(token)) {
+      continue;
+    }
+    const key = token.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(token);
+    }
+  }
+  return names;
+}
+
 function makeCaptureId(sourceUrl: string, companyName: string): string {
-  const idFromUrl = sourceUrl.match(/\/ent\/([^/?#]+)/)?.[1];
-  if (idFromUrl) {
-    return idFromUrl;
+  try {
+    const url = new URL(sourceUrl);
+    const entid = url.searchParams.get("entid");
+    if (entid) {
+      return entid;
+    }
+    const pathSegment = url.pathname.match(/\/ent\/([^/]+)/)?.[1];
+    if (pathSegment) {
+      try {
+        return decodeURIComponent(pathSegment).replace(/\.html$/i, "");
+      } catch {
+        return pathSegment;
+      }
+    }
+  } catch {
+    // Fall through to the company-name based identifier.
   }
 
   return `company-${companyName || sourceUrl}`.replace(/\s+/g, "-");

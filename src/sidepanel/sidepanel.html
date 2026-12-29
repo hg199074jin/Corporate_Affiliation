@@ -89,6 +89,10 @@
           <input id="edit-company-name" type="text" />
         </label>
         <label>
+          成立日期
+          <input id="edit-establishment-date" type="date" />
+        </label>
+        <label>
           状态
           <input id="edit-status" type="text" />
         </label>
@@ -120,6 +124,11 @@
           高级职员
           <input id="edit-executives" type="text" placeholder="例如：李剑波（执行董事兼总经理）、刘亚超（监事）" />
         </label>
+        <section class="edit-change-section">
+          <h3>历史变更信息（人员类 / 住所类，只读）</h3>
+          <p id="edit-change-summary" class="edit-change-summary"></p>
+          <ul id="edit-change-list" class="edit-change-list"></ul>
+        </section>
         <div class="dialog-actions">
           <button class="button" value="cancel" type="submit">取消</button>
           <button id="save-edit" class="button button-primary" value="default" type="button">保存校正</button>

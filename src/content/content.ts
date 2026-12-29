@@ -1,5 +1,10 @@
 import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
-import { expandRiskbirdPhoneMenus, extractRiskbirdCompany, prepareRiskbirdDynamicSections } from "./riskbirdExtractor";
+import {
+  collectRiskbirdPersonnelChanges,
+  expandRiskbirdPhoneMenus,
+  extractRiskbirdCompany,
+  prepareRiskbirdDynamicSections,
+} from "./riskbirdExtractor";
 
 const markerId = "corporate-affiliation-extension-content";
 
@@ -32,11 +37,12 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
 
     prepareRiskbirdDynamicSections(document)
       .then(() => expandRiskbirdPhoneMenus(document))
-      .then(() => {
+      .then(() => collectRiskbirdPersonnelChanges(document))
+      .then((personnelChanges) => {
         sendResponse({
           type: "capture.currentPage.result",
           ok: true,
-          data: extractRiskbirdCompany(document),
+          data: extractRiskbirdCompany(document, Date.now(), personnelChanges),
         });
       })
       .catch((error) => {

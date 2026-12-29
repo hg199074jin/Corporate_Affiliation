@@ -1,15 +1,37 @@
+export type PersonnelRoleCategory = "法定代表人" | "财务负责人" | "主要人员";
+
+export interface PersonnelChangeRecord {
+  date: string;
+  item: string;
+  role: PersonnelRoleCategory;
+  before: string;
+  after: string;
+  joined: string[];
+  left: string[];
+}
+
+export interface ChangeRecord {
+  date: string;
+  item: string;
+  before: string;
+  after: string;
+}
+
 export interface CompanyCapture {
   id: string;
   companyName: string;
   shortName: string;
   status: string | null;
   statusAttention: StatusAttention | null;
+  establishmentDate: string | null;
   legalRepresentative: string | null;
   address: string | null;
   phones: string[];
   email: string | null;
   emails: string[];
   shareholders: string[];
+  personnelChanges: PersonnelChangeRecord[];
+  changeRecords: ChangeRecord[];
   executives: Array<{ name: string; role: string | null }>;
   sourceUrl: string;
   capturedAt: number;
@@ -38,7 +60,9 @@ export type EvidenceKind =
   | "phoneTail"
   | "emailDomain"
   | "addressSimilarity"
-  | "statusAttention";
+  | "statusAttention"
+  | "historicalOverlap"
+  | "historicalOverlapPossible";
 
 export interface EvidenceItem {
   id: string;
@@ -110,7 +134,7 @@ export interface CapturesListMessage {
   type: "captures.list";
 }
 
-export type CapturesListResult = MessageResponse<"captures.list.result", { captures: CompanyCapture[] }>;
+export type CapturesListResult = MessageResponse<"captures.list.result", SidePanelState>;
 
 export interface CapturesClearMessage {
   type: "captures.clear";
@@ -120,7 +144,6 @@ export type CapturesClearResult = MessageResponse<"captures.clear.result", { cap
 
 export interface ComparisonGenerateMessage {
   type: "comparison.generate";
-  companyIds?: string[];
 }
 
 export type ComparisonGenerateResult = MessageResponse<

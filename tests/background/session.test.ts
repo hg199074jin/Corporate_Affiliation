@@ -3,7 +3,6 @@ import {
   clearCaptures,
   generateComparison,
   getCurrentState,
-  removeCapture,
 } from "../../src/background/session";
 import { readHistory } from "../../src/background/storage";
 import type { CompanyCapture } from "../../src/shared/types";
@@ -19,6 +18,7 @@ function capture(index: number): CompanyCapture {
     id: `company-${index}`,
     companyName: `测试公司${index}有限公司`,
     shortName: `公司${index}`,
+    sourceUrl: `https://www.riskbird.com/ent/company-${index}?entid=company-${index}`,
     phones: [`1380000${String(index).padStart(4, "0")}`],
     email: `company${index}@example.cn`,
     executives: [],
@@ -59,12 +59,23 @@ describe("background session", () => {
     expect(state.captures[0]).toMatchObject({ status: "迁出", warnings: ["updated"] });
   });
 
-  it("removes and clears captures", async () => {
+  it("updates an existing capture when the same source URL yields a new id", async () => {
+    await addCapture({ ...activeCompanyWithTwoPhones, id: "encoded-old-id" });
+    const state = await addCapture({ ...activeCompanyWithTwoPhones, id: "entid-new-id" });
+
+    expect(state.captures).toHaveLength(1);
+    expect(state.captures[0].id).toBe("entid-new-id");
+  });
+
+  it("clears captures and resets the current comparison", async () => {
     await addCapture(activeCompanyWithTwoPhones);
     await addCapture(activeCompanyWithMatchingPhone);
 
-    expect((await removeCapture(activeCompanyWithTwoPhones.id)).captures).toHaveLength(1);
-    expect((await clearCaptures()).captures).toEqual([]);
+    const state = await clearCaptures();
+
+    expect(state.captures).toEqual([]);
+    expect(state.latestResult).toBeNull();
+    expect(state.history).toHaveLength(1);
   });
 
   it("generates a comparison and saves it to history", async () => {

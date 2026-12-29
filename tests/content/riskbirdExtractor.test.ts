@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { vi } from "vitest";
-import { extractRiskbirdCompany } from "../../src/content/riskbirdExtractor";
+import { collectRiskbirdPersonnelChanges, extractRiskbirdCompany } from "../../src/content/riskbirdExtractor";
 
 function fixtureDocument(filename: string): Document {
   const html = readFileSync(resolve(process.cwd(), "tests", "fixtures", filename), "utf8");
@@ -37,6 +37,23 @@ describe("extractRiskbirdCompany", () => {
       { name: "李娟", role: "监事" },
       { name: "王磊", role: "经理" },
     ]);
+  });
+
+  it("extracts establishment date from legacy field rows", () => {
+    const document = new JSDOM(
+      `
+      <h1>成立日期测试有限公司</h1>
+      <div class="field-row"><span class="label">经营状态</span><span class="value">在营</span></div>
+      <div class="field-row"><span class="label">成立日期</span><span class="value">2013-05-06</span></div>
+      <div class="field-row"><span class="label">电话</span><span class="value">13800000009</span></div>
+      <div class="field-row"><span class="label">邮箱</span><span class="value">test@example.com</span></div>
+      `,
+      { url: "https://www.riskbird.com/ent/legacy-establishment-date" },
+    ).window.document;
+
+    const capture = extractRiskbirdCompany(document);
+
+    expect(capture.establishmentDate).toBe("2013-05-06");
   });
 
   it("records missing fields and warns when more phones are not expanded", () => {
@@ -530,5 +547,222 @@ describe("extractRiskbirdCompany", () => {
 
     expect(document.querySelector("tbody tr")?.textContent).toContain("李晓");
     vi.useRealTimers();
+  });
+
+  it("extracts the new info-basic-table layout including lazy contact dialogs and entid-based id", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-basic-content">
+        <div class="info-basic-name">
+          <div class="xs-clip-text xs-clip-on info-basic-grow-bold">新结构测试有限公司
+            <div class="popover-box">
+              <div class="popover-tag ghost"><span class="before-text">在营</span></div>
+            </div>
+            <span class="new-clip-btn">复制</span>
+          </div>
+        </div>
+        <div class="info-basic-table">
+          <div class="info-basic-grow fr-row">法定代表人：
+            <div class="frname-box">
+              <a href="/person/t1.html?personName=王小明"><span>王小明</span></a>
+              <a href="/person/t1.html?personName=王小明"><div>关联2家企业&gt;</div></a>
+            </div>
+          </div>
+          <div class="info-basic-grow">电话：
+            <div class="contact-wrap">
+              <div class="contact-box">
+                <span class="content-box">13800000001 <span class="contact-copy-hint">点击复制</span></span>
+                <span class="more-btn" id="more-phone">更多 2</span>
+                <span class="new-clip-btn">全部复制</span>
+              </div>
+              <div class="el-overlay" id="phone-overlay" style="display: none;">
+                <div class="el-dialog"><div class="contact-table" id="phone-table"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="info-basic-grow">邮箱：
+            <div class="contact-wrap">
+              <div class="contact-box">
+                <span class="content-box">contact@newlayout.cn <span class="contact-copy-hint">点击复制</span></span>
+                <span class="more-btn" id="more-email">更多 2</span>
+                <span class="new-clip-btn">全部复制</span>
+              </div>
+              <div class="el-overlay" id="email-overlay" style="display: none;">
+                <div class="el-dialog"><div class="contact-table" id="email-table"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="info-basic-grow"><span>地址：</span><div class="xs-clip-text xs-clip-on info-basic-grow-bold">河南省新结构测试市测试路1号</div></div>
+        </div>
+        <table class="xs-descriptions-box">
+          <tbody>
+            <tr><th class="xs-descriptions-th-box">成立日期</th><td class="xs-descriptions-td-box">2015-03-20<span>复制</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/new-layout.html?entid=eNewLayout001" },
+    );
+    const document = dom.window.document;
+    document.getElementById("more-phone")?.addEventListener("click", () => {
+      const table = document.getElementById("phone-table");
+      if (table) {
+        table.innerHTML = `
+          <div class="table-row table-head"><div class="col-index">序号</div><div class="col-value">电话号码</div></div>
+          <div class="table-row table-body-row"><div class="col-index">1</div><div class="col-value"><span class="value-text">13800000001</span><span class="copy-btn">复制</span></div></div>
+          <div class="table-row table-body-row"><div class="col-index">2</div><div class="col-value"><span class="value-text">13800000002</span><span class="copy-btn">复制</span></div></div>
+          <div class="table-row table-body-row"><div class="col-index">3</div><div class="col-value"><span class="value-text">0371-88889999</span><span class="copy-btn">复制</span></div></div>
+        `;
+      }
+      const overlay = document.getElementById("phone-overlay");
+      if (overlay) {
+        overlay.style.display = "block";
+      }
+    });
+    document.getElementById("more-email")?.addEventListener("click", () => {
+      const table = document.getElementById("email-table");
+      if (table) {
+        table.innerHTML = `
+          <div class="table-row table-head"><div class="col-index">序号</div><div class="col-value">邮箱</div></div>
+          <div class="table-row table-body-row"><div class="col-index">1</div><div class="col-value"><span class="value-text">contact@newlayout.cn</span><span class="copy-btn">复制</span></div></div>
+          <div class="table-row table-body-row"><div class="col-index">2</div><div class="col-value"><span class="value-text">13800000001@163.com</span><span class="copy-btn">复制</span></div></div>
+        `;
+      }
+      const overlay = document.getElementById("email-overlay");
+      if (overlay) {
+        overlay.style.display = "block";
+      }
+    });
+    const module = (await import("../../src/content/riskbirdExtractor")) as unknown as {
+      expandRiskbirdPhoneMenus?: (document: Document, waitMs?: number) => Promise<void>;
+    };
+
+    await module.expandRiskbirdPhoneMenus?.(document, 0);
+    const capture = extractRiskbirdCompany(document);
+
+    expect(capture.id).toBe("eNewLayout001");
+    expect(capture.companyName).toBe("新结构测试有限公司");
+    expect(capture.status).toBe("在营");
+    expect(capture.establishmentDate).toBe("2015-03-20");
+    expect(capture.legalRepresentative).toBe("王小明");
+    expect(capture.phones).toEqual(["13800000001", "13800000002", "0371-88889999"]);
+    expect(capture.email).toBe("contact@newlayout.cn");
+    expect(capture.emails).toEqual(["contact@newlayout.cn", "13800000001@163.com"]);
+    expect(capture.warnings).not.toContain("电话更多未展开");
+  });
+
+  it("extracts personnel change records from 变更信息 and ignores non-personnel rows", () => {
+    const document = new JSDOM(
+      `
+      <div class="xs-data-module-box">
+        <table class="table-box">
+          <thead>
+            <tr><th>序号</th><th>变更日期</th><th>变更事项</th><th>变更前</th><th>变更后</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>2024-06-10</td><td>财务负责人</td><td>甲 [退出]</td><td>乙 [新增]</td></tr>
+            <tr><td>2</td><td>2024-06-10</td><td>主要人员变更</td><td>甲 [退出] 丙</td><td>乙 [新增] 丙</td></tr>
+            <tr><td>3</td><td>2024-06-10</td><td>联络员变更</td><td>甲 [退出]</td><td>丁 [新增]</td></tr>
+            <tr><td>4</td><td>2024-06-10</td><td>公司住所变更</td><td>旧地址</td><td>新地址</td></tr>
+          </tbody>
+        </table>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/change-table.html?entid=changeTable" },
+    ).window.document;
+
+    const capture = extractRiskbirdCompany(document);
+
+    expect(capture.personnelChanges).toEqual([
+      {
+        date: "2024-06-10",
+        item: "财务负责人",
+        role: "财务负责人",
+        before: "甲 [退出]",
+        after: "乙 [新增]",
+        joined: ["乙"],
+        left: ["甲"],
+      },
+      {
+        date: "2024-06-10",
+        item: "主要人员变更",
+        role: "主要人员",
+        before: "甲 [退出] 丙",
+        after: "乙 [新增] 丙",
+        joined: ["乙"],
+        left: ["甲"],
+      },
+    ]);
+    expect(capture.changeRecords).toEqual([
+      { date: "2024-06-10", item: "财务负责人", before: "甲 [退出]", after: "乙 [新增]" },
+      { date: "2024-06-10", item: "主要人员变更", before: "甲 [退出] 丙", after: "乙 [新增] 丙" },
+      { date: "2024-06-10", item: "公司住所变更", before: "旧地址", after: "新地址" },
+    ]);
+  });
+
+  it("collects all personnel change pages, expands folded cells and restores the first page", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="xs-data-module-box">
+        <table class="table-box">
+          <thead>
+            <tr><th>序号</th><th>变更日期</th><th>变更事项</th><th>变更前</th><th>变更后</th></tr>
+          </thead>
+          <tbody id="change-body"></tbody>
+        </table>
+        <div class="xs-pagination-wrap">
+          <ul class="el-pager">
+            <li class="number is-active">1</li>
+            <li class="number">2</li>
+          </ul>
+        </div>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/change-pages.html?entid=changePages" },
+    );
+    const document = dom.window.document;
+    const changeBody = document.getElementById("change-body")!;
+    const pageHtml: Record<string, string> = {
+      "1": '<tr><td>1</td><td>2023-01-01</td><td>财务负责人</td><td>乙 [退出]</td><td>甲 [新增]</td></tr>',
+      "2": '<tr><td>2</td><td>2024-06-10</td><td>财务负责人</td><td><span class="folded">甲 [退出]</span><span class="td-box-more-btn">...展开</span></td><td>乙 [新增]</td></tr>',
+    };
+    const showPage = (page: string): void => {
+      changeBody.innerHTML = pageHtml[page];
+      document.querySelectorAll<HTMLElement>(".el-pager li.number").forEach((item, index) => {
+        item.classList.toggle("is-active", String(index + 1) === page);
+      });
+      const moreButton = changeBody.querySelector<HTMLElement>(".td-box-more-btn");
+      moreButton?.addEventListener("click", () => {
+        const folded = changeBody.querySelector<HTMLElement>(".folded");
+        if (folded) {
+          folded.textContent = "甲 [退出] 丙 [退出]";
+        }
+      });
+    };
+    document.querySelectorAll<HTMLElement>(".el-pager li.number").forEach((item, index) => {
+      item.addEventListener("click", () => showPage(String(index + 1)));
+    });
+    showPage("1");
+
+    const collected = await collectRiskbirdPersonnelChanges(document, 0);
+
+    expect(collected.warnings).toEqual([]);
+    expect(collected.records).toHaveLength(2);
+    expect(collected.records[0]).toMatchObject({
+      date: "2023-01-01",
+      role: "财务负责人",
+      joined: ["甲"],
+      left: ["乙"],
+    });
+    expect(collected.records[1]).toMatchObject({
+      date: "2024-06-10",
+      item: "财务负责人",
+      before: "甲 [退出] 丙 [退出]",
+      after: "乙 [新增]",
+      joined: ["乙"],
+      left: ["甲", "丙"],
+    });
+    expect(collected.changeRecords).toHaveLength(2);
+    expect(document.querySelector(".el-pager li.is-active")?.textContent?.trim()).toBe("1");
   });
 });

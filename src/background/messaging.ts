@@ -15,7 +15,7 @@ export async function handleExtensionMessage(message: ExtensionRequest): Promise
 
     case "captures.list": {
       const state = await getCurrentState();
-      return { type: "captures.list.result", ok: true, data: { captures: state.captures } };
+      return { type: "captures.list.result", ok: true, data: state };
     }
 
     case "captures.clear": {

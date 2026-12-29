@@ -1,5 +1,19 @@
+import { getCompanyDisplayName } from "./format";
 import { RISK_LABELS } from "./labels";
 import type { CompanyCapture, ComparisonResult, EvidenceItem, RiskLevel } from "./types";
+
+const PERSON_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
+  "legalRepresentative",
+  "samePersonName",
+  "historicalOverlap",
+]);
+const CONTACT_OR_ADDRESS_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
+  "exactPhone",
+  "phoneTail",
+  "exactEmail",
+  "emailDomain",
+  "addressSimilarity",
+]);
 
 export interface BuiltConclusion {
   riskLevel: RiskLevel;
@@ -39,8 +53,15 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
   const strongHits = evidence.filter((item) => item.strength === "strong");
   const suspiciousHits = evidence.filter((item) => item.strength === "suspicious");
   const statusAttentionHits = evidence.filter((item) => item.strength === "statusAttention");
-  const riskLevel = decideRiskLevel(strongHits.length, suspiciousHits.length, statusAttentionHits.length);
-  const scope = companies.map((company) => company.shortName || company.companyName).join("、") || "当前企业";
+  const hasPersonStrongHit = strongHits.some((item) => PERSON_KINDS.has(item.kind));
+  const hasContactOrAddressHit = evidence.some((item) => CONTACT_OR_ADDRESS_KINDS.has(item.kind));
+  const riskLevel = decideRiskLevel(
+    strongHits.length,
+    suspiciousHits.length,
+    statusAttentionHits.length,
+    hasPersonStrongHit && hasContactOrAddressHit,
+  );
+  const scope = companies.map(getCompanyDisplayName).join("、") || "当前企业";
   const warnings = companies.flatMap((company) => company.warnings);
 
   if (riskLevel === "none") {
@@ -67,7 +88,10 @@ function buildEvidenceFactSentences(evidence: EvidenceItem[], companies: Company
   const facts = new Map<string, EvidenceFact>();
 
   for (const item of evidence) {
-    const key = `${item.kind}:${item.matchedValue}`;
+    const key =
+      item.kind === "historicalOverlap" || item.kind === "historicalOverlapPossible"
+        ? `${item.kind}:${item.matchedValue}:${item.companyIds.join("-")}`
+        : `${item.kind}:${item.matchedValue}`;
     const existing = facts.get(key);
     if (existing) {
       for (const companyId of item.companyIds) {
@@ -92,7 +116,7 @@ function buildEvidenceFactSentences(evidence: EvidenceItem[], companies: Company
 function formatEvidenceFact(fact: EvidenceFact, companies: CompanyCapture[]): string {
   const names = companies
     .filter((company) => fact.companyIds.has(company.id))
-    .map((company) => company.shortName || company.companyName)
+    .map(getCompanyDisplayName)
     .filter(Boolean)
     .join("、");
   const scope = names || "相关企业";
@@ -114,14 +138,22 @@ function formatEvidenceFact(fact: EvidenceFact, companies: CompanyCapture[]): st
     case "statusAttention":
       return `${fact.fieldLabel}：${fact.description}`;
     case "emailDomain":
-      return `${fact.fieldLabel}：${scope}${fact.description}`;
+      return `${fact.fieldLabel}：${scope}存在相同邮箱域名${value}`;
+    case "historicalOverlap":
+    case "historicalOverlapPossible":
+      return `${fact.fieldLabel}：${fact.description}`;
     default:
       return `${fact.fieldLabel}：${scope}${fact.description}`;
   }
 }
 
-function decideRiskLevel(strongCount: number, suspiciousCount: number, statusAttentionCount: number): RiskLevel {
-  if (strongCount >= 2 || (strongCount >= 1 && statusAttentionCount >= 1)) {
+function decideRiskLevel(
+  strongCount: number,
+  suspiciousCount: number,
+  statusAttentionCount: number,
+  personWithFieldHit = false,
+): RiskLevel {
+  if (strongCount >= 2 || (strongCount >= 1 && statusAttentionCount >= 1) || personWithFieldHit) {
     return "high";
   }
 

@@ -1,7 +1,8 @@
-import { buildComparisonConclusion } from "../../src/shared/conclusion";
+import { buildComparisonConclusion, buildCopyConclusionText } from "../../src/shared/conclusion";
 import { compareCompanies } from "../../src/shared/comparator";
 import type { CompanyCapture, EvidenceItem, EvidenceKind, EvidenceStrength, RiskLevel } from "../../src/shared/types";
 import { activeCompanyWithTwoPhones, cancelledCompanyWithCancellationDate, unrelatedCompany } from "../fixtures/companyData";
+import { companyAWithHistoricalCfo, companyBWithCurrentSupervisor } from "../fixtures/historicalRoleData";
 
 function evidence(
   kind: EvidenceKind,
@@ -63,6 +64,12 @@ describe("buildComparisonConclusion", () => {
     ).toBe("high");
   });
 
+  it("marks a personnel strong hit combined with an address hit as high risk", () => {
+    expect(
+      conclusion([evidence("samePersonName", "strong"), evidence("addressSimilarity", "suspicious")]).riskLevel,
+    ).toBe("high");
+  });
+
   it("marks one strong hit as medium risk", () => {
     expect(conclusion([evidence("exactPhone", "strong")]).riskLevel).toBe("medium");
   });
@@ -118,5 +125,16 @@ describe("buildComparisonConclusion", () => {
 
     expect(result.conclusion).toContain("企业状态：锦瑞贸易已于2024年03月15日注销");
     expect(result.conclusion).not.toContain("锦瑞贸易存在注销状态");
+  });
+
+  it("includes historical overlap facts in the conclusion and copy text", () => {
+    const result = compareCompanies([companyAWithHistoricalCfo, companyBWithCurrentSupervisor], 3000);
+
+    expect(result.conclusion).toContain("历史同期任职");
+    expect(result.conclusion).toContain("2021-05-01");
+    const copy = buildCopyConclusionText(result);
+    expect(copy).toContain("历史同期任职");
+    expect(copy).toContain("甲");
+    expect(copy).toContain("2024-06-10");
   });
 });

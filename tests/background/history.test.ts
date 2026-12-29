@@ -56,7 +56,19 @@ describe("history records", () => {
     expect(records.at(-1)?.result.id).toBe("comparison-2");
   });
 
-  it("builds a history title from the first 3 short names plus total company count", () => {
+  it("uses short names for the first 3 companies when there are more than 3 companies", () => {
     expect(buildHistoryTitle([capture(1), capture(2), capture(3), capture(4)])).toBe("公司1、公司2、公司3 等4家");
+  });
+
+  it("uses full company names by default for up to 3 companies", () => {
+    expect(buildHistoryTitle([capture(1), capture(2), capture(3)])).toBe(
+      "测试公司1有限公司、测试公司2有限公司、测试公司3有限公司",
+    );
+  });
+
+  it("falls back to the short name for a company with an overly long name", () => {
+    const longNamed = { ...capture(1), companyName: `${"超长企业名称".repeat(5)}有限公司`, shortName: "长名" };
+
+    expect(buildHistoryTitle([longNamed, capture(2)])).toBe("长名、测试公司2有限公司");
   });
 });

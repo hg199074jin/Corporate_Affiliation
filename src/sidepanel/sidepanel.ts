@@ -1,7 +1,8 @@
 import "./sidepanel.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
 import { emptyToNull, escapeHtml, formatTime, getEmails, splitList } from "../shared/format";
-import { RISK_LABELS, STATUS_ATTENTION_KIND_KEYWORDS, STRENGTH_LABELS } from "../shared/labels";
+import { findStatusAttentionMatch, RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
+import { makeCompanyShortName } from "../shared/normalize";
 import type {
   CapturesClearResult,
   CapturesListResult,
@@ -13,18 +14,19 @@ import type {
   DetailOpenResult,
   EvidenceItem,
   ExportExcelResult,
-  HistoryListResult,
   HistoryRecord,
   RiskLevel,
 } from "../shared/types";
 
 interface SidePanelViewState {
   captures: CompanyCapture[];
+  latestResult: ComparisonResult | null;
   history: HistoryRecord[];
 }
 
 const state: SidePanelViewState = {
   captures: [],
+  latestResult: null,
   history: [],
 };
 
@@ -48,6 +50,7 @@ const elements = {
   editDialog: getElement<HTMLDialogElement>("edit-dialog"),
   editCompanyId: getElement<HTMLInputElement>("edit-company-id"),
   editCompanyName: getElement<HTMLInputElement>("edit-company-name"),
+  editEstablishmentDate: getElement<HTMLInputElement>("edit-establishment-date"),
   editStatus: getElement<HTMLInputElement>("edit-status"),
   editStatusDate: getElement<HTMLInputElement>("edit-status-date"),
   editLegalRepresentative: getElement<HTMLInputElement>("edit-legal-representative"),
@@ -56,6 +59,8 @@ const elements = {
   editEmail: getElement<HTMLInputElement>("edit-email"),
   editShareholders: getElement<HTMLInputElement>("edit-shareholders"),
   editExecutives: getElement<HTMLInputElement>("edit-executives"),
+  editChangeSummary: getElement<HTMLParagraphElement>("edit-change-summary"),
+  editChangeList: getElement<HTMLUListElement>("edit-change-list"),
   saveEdit: getElement<HTMLButtonElement>("save-edit"),
 };
 
@@ -65,28 +70,31 @@ elements.clearCaptures.addEventListener("click", () => runAction("正在清空�
 elements.openDetail.addEventListener("click", () => runAction("正在打开明细页", openLatestDetail));
 elements.copyConclusion.addEventListener("click", () => runAction("正在复制结论", copyConclusion));
 elements.exportExcel.addEventListener("click", () => runAction("正在导出 Excel", exportExcel));
-elements.saveEdit.addEventListener("click", saveEditedCapture);
+elements.saveEdit.addEventListener("click", () => {
+  void runAction("正在保存校正", saveEditedCapture);
+});
 
 void bootstrap();
 
 async function bootstrap(): Promise<void> {
-  await refreshState();
-  render();
+  try {
+    await refreshState();
+    render();
+    setStatus(state.captures.length > 0 ? `已采集 ${state.captures.length} 家企业` : "等待采集企业");
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : "读取状态失败");
+  }
 }
 
 async function refreshState(): Promise<void> {
-  const [captureResponse, historyResponse] = await Promise.all([
-    sendMessage<CapturesListResult>({ type: "captures.list" }),
-    sendMessage<HistoryListResult>({ type: "history.list" }),
-  ]);
-
-  if (captureResponse.ok) {
-    state.captures = captureResponse.data.captures;
+  const response = await sendMessage<CapturesListResult>({ type: "captures.list" });
+  if (!response.ok) {
+    throw new Error(response.error);
   }
 
-  if (historyResponse.ok) {
-    state.history = historyResponse.data.records;
-  }
+  state.captures = response.data.captures;
+  state.latestResult = response.data.latestResult;
+  state.history = response.data.history;
 }
 
 async function captureCurrentCompany(): Promise<void> {
@@ -96,6 +104,7 @@ async function captureCurrentCompany(): Promise<void> {
   }
 
   await refreshState();
+  setStatus(`已采集 ${state.captures.length} 家企业`);
 }
 
 async function clearCaptures(): Promise<void> {
@@ -104,8 +113,8 @@ async function clearCaptures(): Promise<void> {
     throw new Error(response.error);
   }
 
-  state.captures = response.data.captures;
   await refreshState();
+  setStatus("已清空采集列表");
 }
 
 async function generateComparison(): Promise<void> {
@@ -115,22 +124,28 @@ async function generateComparison(): Promise<void> {
   }
 
   await refreshState();
+  setStatus("比对结果已更新");
 }
 
 async function openLatestDetail(): Promise<void> {
-  const recordId = state.history[0]?.id;
-  if (!recordId) {
+  const record = getLatestRecord();
+  if (!record) {
     throw new Error("请先生成比对结果");
   }
 
+  await openRecordDetail(record.id);
+}
+
+async function openRecordDetail(recordId: string): Promise<void> {
   const response = await sendMessage<DetailOpenResult>({ type: "detail.open", recordId });
   if (!response.ok) {
     throw new Error(response.error);
   }
+  setStatus("已打开明细页");
 }
 
 async function copyConclusion(): Promise<void> {
-  const result = state.history[0]?.result;
+  const result = state.latestResult;
   if (!result) {
     throw new Error("请先生成比对结果");
   }
@@ -140,12 +155,12 @@ async function copyConclusion(): Promise<void> {
 }
 
 async function exportExcel(): Promise<void> {
-  const recordId = state.history[0]?.id;
-  if (!recordId) {
+  const record = getLatestRecord();
+  if (!record) {
     throw new Error("请先生成比对结果");
   }
 
-  const response = await sendMessage<ExportExcelResult>({ type: "export.excel", recordId });
+  const response = await sendMessage<ExportExcelResult>({ type: "export.excel", recordId: record.id });
   if (!response.ok) {
     throw new Error(response.error);
   }
@@ -154,26 +169,34 @@ async function exportExcel(): Promise<void> {
   link.href = response.data.dataUrl;
   link.download = response.data.filename;
   link.click();
+  setStatus(`已导出：${response.data.filename}`);
 }
 
 function render(): void {
-  const latestResult = state.history[0]?.result ?? null;
-  const latestRecordId = state.history[0]?.id ?? null;
+  const latestResult = state.latestResult;
+  const latestRecord = getLatestRecord();
 
   elements.captureCount.textContent = `${state.captures.length} 家`;
   elements.generateComparison.disabled = state.captures.length < 2;
   elements.clearCaptures.disabled = state.captures.length === 0;
-  elements.openDetail.disabled = !latestRecordId;
+  elements.openDetail.disabled = !latestRecord;
   elements.copyConclusion.disabled = !latestResult;
-  elements.exportExcel.disabled = !latestRecordId;
+  elements.exportExcel.disabled = !latestRecord;
 
-  renderRiskBadge(latestResult?.riskLevel ?? "none");
+  renderRiskBadge(latestResult?.riskLevel ?? null);
   renderLimitNotice();
   renderCaptures();
   renderResult(latestResult);
   renderEvidence(latestResult);
   renderHistory();
-  setStatus(state.captures.length > 0 ? `已采集 ${state.captures.length} 家企业` : "等待采集企业");
+}
+
+function getLatestRecord(): HistoryRecord | undefined {
+  if (!state.latestResult) {
+    return undefined;
+  }
+
+  return state.history.find((record) => record.result.id === state.latestResult?.id);
 }
 
 function renderCaptures(): void {
@@ -184,8 +207,13 @@ function renderCaptures(): void {
 
   elements.captureList.innerHTML = state.captures
     .map((capture) => {
+      const statusText = capture.status
+        ? `${capture.status}${capture.statusAttention?.date ? `（${capture.statusAttention.date}）` : ""}`
+        : "";
+      const changeCount = (capture.changeRecords ?? []).length || (capture.personnelChanges ?? []).length;
+      const personnelChangeCount = (capture.personnelChanges ?? []).length;
       const chips = [
-        capture.status ? `<span class="chip">${escapeHtml(capture.status)}</span>` : "",
+        statusText ? `<span class="chip">${escapeHtml(statusText)}</span>` : "",
         ...capture.missingFields.map((field) => `<span class="chip chip-warning">缺失 ${field}</span>`),
         ...capture.warnings.map((warning) => `<span class="chip chip-warning">${escapeHtml(warning)}</span>`),
       ].join("");
@@ -196,8 +224,10 @@ function renderCaptures(): void {
             <div class="company-name">
               <h3>${escapeHtml(capture.companyName || "未命名企业")}</h3>
               <p class="meta">法人：${escapeHtml(capture.legalRepresentative ?? "-")} / 电话：${escapeHtml(capture.phones.join("、") || "-")}</p>
+              <p class="meta">成立日期：${escapeHtml(capture.establishmentDate ?? "-")}</p>
               <p class="meta">邮箱：${escapeHtml(getEmails(capture).join("、") || "-")} / 股东：${escapeHtml((capture.shareholders ?? []).join("、") || "-")}</p>
               <p class="meta">高级职员：${escapeHtml(formatExecutives(capture.executives) || "-")}</p>
+              ${changeCount > 0 ? `<p class="meta">历史变更：${changeCount} 条（人员任职 ${personnelChangeCount} 条）</p>` : ""}
             </div>
             <button class="icon-button" type="button" data-edit="${escapeHtml(capture.id)}">校正</button>
           </div>
@@ -260,7 +290,7 @@ function renderHistory(): void {
   }
 
   elements.historyList.innerHTML = state.history
-    .slice(0, 5)
+    .slice(0, 20)
     .map(
       (record) => `
         <article class="history-item">
@@ -278,20 +308,30 @@ function renderHistory(): void {
 
   for (const button of elements.historyList.querySelectorAll<HTMLButtonElement>("[data-open-record]")) {
     button.addEventListener("click", () => {
-      void runAction("正在打开明细页", openLatestDetail);
+      const recordId = button.dataset.openRecord;
+      if (!recordId) {
+        return;
+      }
+      void runAction("正在打开明细页", () => openRecordDetail(recordId));
     });
   }
 }
 
-function renderRiskBadge(riskLevel: RiskLevel): void {
-  elements.riskBadge.textContent = RISK_LABELS[riskLevel];
-  elements.riskBadge.className = `risk-badge risk-${riskLevel}`;
+function renderRiskBadge(riskLevel: RiskLevel | null): void {
+  elements.riskBadge.textContent = riskLevel ? RISK_LABELS[riskLevel] : "未生成";
+  elements.riskBadge.className = riskLevel ? `risk-badge risk-${riskLevel}` : "risk-badge risk-none";
 }
 
 function renderLimitNotice(): void {
-  const visible = state.captures.length > 10;
-  elements.limitNotice.classList.toggle("hidden", !visible);
-  elements.limitNotice.textContent = visible ? "已采集企业较多，建议分批比对以便复核；当前仍可继续生成结果。" : "";
+  const count = state.captures.length;
+  elements.limitNotice.classList.toggle("hidden", count < 3);
+  if (count > 10) {
+    elements.limitNotice.textContent = "已采集企业较多，建议分批比对以便复核；当前仍可继续生成结果。";
+  } else if (count >= 3) {
+    elements.limitNotice.textContent = "已达到常用比对数量（3 家），可直接生成结果，也可继续添加更多企业。";
+  } else {
+    elements.limitNotice.textContent = "";
+  }
 }
 
 function openEditDialog(id: string): void {
@@ -302,6 +342,7 @@ function openEditDialog(id: string): void {
 
   elements.editCompanyId.value = capture.id;
   elements.editCompanyName.value = capture.companyName;
+  elements.editEstablishmentDate.value = capture.establishmentDate ?? "";
   elements.editStatus.value = capture.status ?? "";
   elements.editStatusDate.value = capture.statusAttention?.date ?? "";
   elements.editLegalRepresentative.value = capture.legalRepresentative ?? "";
@@ -310,7 +351,44 @@ function openEditDialog(id: string): void {
   elements.editEmail.value = getEmails(capture).join("、");
   elements.editShareholders.value = (capture.shareholders ?? []).join("、");
   elements.editExecutives.value = formatExecutives(capture.executives);
+  renderEditChangeList(capture);
   elements.editDialog.showModal();
+}
+
+function renderEditChangeList(capture: CompanyCapture): void {
+  const personnelChanges = capture.personnelChanges ?? [];
+  const allChanges =
+    capture.changeRecords && capture.changeRecords.length > 0 ? capture.changeRecords : personnelChanges;
+  const personnelKeys = new Set(
+    personnelChanges.map((record) => `${record.date}|${record.item}|${record.before}|${record.after}`),
+  );
+
+  elements.editChangeSummary.textContent =
+    allChanges.length > 0
+      ? `共 ${allChanges.length} 条；其中人员任职变更 ${personnelChanges.length} 条参与关联比对`
+      : "未采集到人员类或住所类变更";
+  elements.editChangeList.innerHTML =
+    allChanges.length > 0
+      ? allChanges
+          .map((record) => {
+            const isPersonnel = personnelKeys.has(`${record.date}|${record.item}|${record.before}|${record.after}`);
+            const tag = isPersonnel
+              ? '<span class="change-tag is-personnel">人员比对</span>'
+              : '<span class="change-tag">住所</span>';
+            return `
+              <li class="change-entry">
+                <div class="change-head">
+                  <span class="change-date">${escapeHtml(record.date)}</span>
+                  <span class="change-item">${escapeHtml(record.item)}</span>
+                  ${tag}
+                </div>
+                <div class="change-before">变更前：${escapeHtml(record.before || "-")}</div>
+                <div class="change-after">变更后：${escapeHtml(record.after || "-")}</div>
+              </li>
+            `;
+          })
+          .join("")
+      : '<li class="empty-list">暂无历史变更</li>';
 }
 
 async function saveEditedCapture(): Promise<void> {
@@ -324,10 +402,13 @@ async function saveEditedCapture(): Promise<void> {
   const emails = splitList(elements.editEmail.value);
   const status = emptyToNull(elements.editStatus.value);
   const statusDate = emptyToNull(elements.editStatusDate.value);
-  const statusAttention = buildEditedStatusAttention(status, statusDate, current.statusAttention);
+  const statusAttention = buildEditedStatusAttention(status, statusDate);
+  const companyName = elements.editCompanyName.value.trim() || current.companyName;
   const updated: CompanyCapture = {
     ...current,
-    companyName: elements.editCompanyName.value.trim() || current.companyName,
+    companyName,
+    shortName: makeCompanyShortName(companyName),
+    establishmentDate: emptyToNull(elements.editEstablishmentDate.value),
     status,
     statusAttention,
     legalRepresentative: emptyToNull(elements.editLegalRepresentative.value),
@@ -349,6 +430,7 @@ async function saveEditedCapture(): Promise<void> {
   elements.editDialog.close();
   await refreshState();
   render();
+  setStatus("已保存校正");
 }
 
 async function runAction(label: string, action: () => Promise<void>): Promise<void> {
@@ -365,14 +447,14 @@ async function runAction(label: string, action: () => Promise<void>): Promise<vo
 }
 
 function setBusy(isBusy: boolean): void {
-  const latestRecordId = state.history[0]?.id ?? null;
-  const latestResult = state.history[0]?.result ?? null;
+  const latestRecord = getLatestRecord();
+  const latestResult = state.latestResult;
   elements.captureCurrent.disabled = isBusy;
   elements.generateComparison.disabled = isBusy || state.captures.length < 2;
   elements.clearCaptures.disabled = isBusy || state.captures.length === 0;
-  elements.openDetail.disabled = isBusy || !latestRecordId;
+  elements.openDetail.disabled = isBusy || !latestRecord;
   elements.copyConclusion.disabled = isBusy || !latestResult;
-  elements.exportExcel.disabled = isBusy || !latestRecordId;
+  elements.exportExcel.disabled = isBusy || !latestRecord;
 }
 
 function setStatus(text: string): void {
@@ -409,9 +491,8 @@ function parseExecutives(value: string): CompanyCapture["executives"] {
 function buildEditedStatusAttention(
   status: string | null,
   date: string | null,
-  current: CompanyCapture["statusAttention"],
 ): CompanyCapture["statusAttention"] {
-  const matched = STATUS_ATTENTION_KIND_KEYWORDS.find(([, label]) => status?.includes(label));
+  const matched = findStatusAttentionMatch(status);
   if (!matched) {
     return null;
   }
@@ -420,6 +501,6 @@ function buildEditedStatusAttention(
     kind: matched[0],
     date,
     label: matched[1],
-    rawText: current?.rawText ?? [status, date].filter(Boolean).join(" "),
+    rawText: [status, date].filter(Boolean).join(" "),
   };
 }

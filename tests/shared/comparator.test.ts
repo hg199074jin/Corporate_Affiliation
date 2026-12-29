@@ -6,6 +6,12 @@ import {
   cancelledCompanyWithCancellationDate,
   unrelatedCompany,
 } from "../fixtures/companyData";
+import {
+  companyAWithHistoricalCfo,
+  companyBWithCurrentSupervisor,
+  companyBWithLateSupervisor,
+  companyBWithUnknownSupervisorStart,
+} from "../fixtures/historicalRoleData";
 
 function company(overrides: Partial<CompanyCapture>): CompanyCapture {
   const capture = {
@@ -76,14 +82,69 @@ describe("compareCompanies", () => {
     });
   });
 
-  it("does not treat shared public email domains as evidence", () => {
+  it("ignores shared public email domains when mailboxes differ", () => {
     const result = compareCompanies([
-      company({ id: "a", companyName: "A", email: "contact@qq.com", emails: ["contact@qq.com", "finance@163.com"] }),
-      company({ id: "b", companyName: "B", email: "billing@qq.com", emails: ["billing@qq.com", "service@163.com"] }),
+      company({
+        id: "a",
+        companyName: "A",
+        email: "contact@qq.com",
+        emails: ["contact@qq.com", "finance@163.com", "ops@gmail.com"],
+      }),
+      company({
+        id: "b",
+        companyName: "B",
+        email: "billing@qq.com",
+        emails: ["billing@qq.com", "service@163.com", "sales@gmail.com"],
+      }),
     ]);
 
     expect(findEvidence(result, "emailDomain")).toBeUndefined();
-    expect(result.evidence.map((item) => item.fieldLabel)).not.toContain("邮箱域名");
+    expect(result.evidence.map((item) => item.kind)).not.toContain("emailDomain");
+  });
+
+  it("treats shared custom email domains with different mailboxes as suspicious evidence", () => {
+    const result = compareCompanies([
+      company({
+        id: "a",
+        companyName: "A",
+        email: "contact@yunhedata.cn",
+        emails: ["contact@yunhedata.cn", "finance@yunhe-ai.com"],
+      }),
+      company({
+        id: "b",
+        companyName: "B",
+        email: "service@yunhedata.cn",
+        emails: ["service@yunhedata.cn", "billing@yunhe-ai.com"],
+      }),
+    ]);
+
+    const domainHits = result.evidence.filter((item) => item.kind === "emailDomain");
+    expect(domainHits.map((item) => item.matchedValue)).toEqual(["yunhedata.cn", "yunhe-ai.com"]);
+    expect(domainHits.every((item) => item.strength === "suspicious")).toBe(true);
+    expect(result.evidence.map((item) => item.fieldLabel)).toContain("邮箱域名");
+  });
+
+  it("keeps an exact same public-domain mailbox as a strong hit without domain evidence", () => {
+    const result = compareCompanies([
+      company({ id: "a", companyName: "A", email: "shared@qq.com", emails: ["shared@qq.com"] }),
+      company({ id: "b", companyName: "B", email: "shared@qq.com", emails: ["shared@qq.com"] }),
+    ]);
+
+    expect(findEvidence(result, "exactEmail")).toMatchObject({
+      strength: "strong",
+      matchedValue: "shared@qq.com",
+    });
+    expect(findEvidence(result, "emailDomain")).toBeUndefined();
+  });
+
+  it("does not duplicate an exact email match with a domain evidence item", () => {
+    const result = compareCompanies([
+      company({ id: "a", companyName: "A", email: "finance@example.cn", emails: ["finance@example.cn"] }),
+      company({ id: "b", companyName: "B", email: "finance@example.cn", emails: ["finance@example.cn"] }),
+    ]);
+
+    expect(findEvidence(result, "exactEmail")).toBeDefined();
+    expect(findEvidence(result, "emailDomain")).toBeUndefined();
   });
 
   it("treats executive name matches across companies as strong evidence regardless of role", () => {
@@ -169,5 +230,53 @@ describe("compareCompanies", () => {
       riskLevel: "high",
       companyIds: [cancelledCompanyWithCancellationDate.id],
     });
+  });
+
+  it("flags historical overlapping roles when a former CFO of one company is current supervisor of another", () => {
+    const result = compareCompanies([companyAWithHistoricalCfo, companyBWithCurrentSupervisor], 2000);
+
+    expect(findEvidence(result, "samePersonName")).toBeUndefined();
+    const hit = findEvidence(result, "historicalOverlap");
+    expect(hit).toMatchObject({
+      strength: "strong",
+      fieldLabel: "历史同期任职",
+      matchedValue: "甲",
+      companyIds: [companyAWithHistoricalCfo.id, companyBWithCurrentSupervisor.id],
+    });
+    expect(hit?.description).toContain("财务负责人");
+    expect(hit?.description).toContain("监事");
+    expect(hit?.description).toContain("2021-05-01 至 2024-06-10");
+    expect(result.riskLevel).toBe("medium");
+    expect(result.conclusion).toContain("历史同期任职");
+  });
+
+  it("flags possible historical overlap as suspicious when one side's start date is not disclosed", () => {
+    const result = compareCompanies([companyAWithHistoricalCfo, companyBWithUnknownSupervisorStart], 2001);
+
+    expect(findEvidence(result, "historicalOverlap")).toBeUndefined();
+    const hit = findEvidence(result, "historicalOverlapPossible");
+    expect(hit).toMatchObject({
+      strength: "suspicious",
+      fieldLabel: "历史任职待核实",
+      matchedValue: "甲",
+    });
+    expect(hit?.description).toContain("监事");
+    expect(hit?.description).toContain("起始");
+    expect(result.riskLevel).toBe("low");
+  });
+
+  it("does not flag historical roles that never overlap", () => {
+    const result = compareCompanies([companyAWithHistoricalCfo, companyBWithLateSupervisor], 2002);
+
+    expect(result.evidence.some((item) => item.kind === "historicalOverlap" || item.kind === "historicalOverlapPossible")).toBe(false);
+    expect(result.riskLevel).toBe("none");
+  });
+
+  it("does not add historical overlap evidence when the person already matches in current roles", () => {
+    const currentA = { ...companyAWithHistoricalCfo, executives: [{ name: "甲", role: "财务负责人" }], personnelChanges: [] };
+    const result = compareCompanies([currentA, companyBWithCurrentSupervisor], 2003);
+
+    expect(findEvidence(result, "samePersonName")).toBeDefined();
+    expect(result.evidence.some((item) => item.kind === "historicalOverlap" || item.kind === "historicalOverlapPossible")).toBe(false);
   });
 });

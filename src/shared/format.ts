@@ -1,3 +1,5 @@
+import type { CompanyCapture, PersonnelChangeRecord } from "./types";
+
 const HTML_ENTITIES: Record<string, string> = {
   "&": "&amp;",
   "<": "&lt;",
@@ -55,4 +57,26 @@ export function getEmails(capture: { email?: string | null; emails?: string[] | 
     return [capture.email];
   }
   return [];
+}
+
+export function getCompanyDisplayName(company: Pick<CompanyCapture, "companyName" | "shortName">): string {
+  return company.shortName || company.companyName;
+}
+
+export function formatPersonnelChange(record: PersonnelChangeRecord): string {
+  const parts: string[] = [];
+  if (record.left?.length) {
+    parts.push(`退出：${record.left.join("、")}`);
+  }
+  if (record.joined?.length) {
+    parts.push(`新增：${record.joined.join("、")}`);
+  }
+  if (parts.length === 0) {
+    parts.push(`${record.before || "-"} → ${record.after || "-"}`);
+  }
+  return `${record.date} ${record.item}（${parts.join("；")}）`;
+}
+
+export function formatPersonnelChanges(records: PersonnelChangeRecord[] | null | undefined): string {
+  return (records ?? []).map(formatPersonnelChange).join("；");
 }

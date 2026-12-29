@@ -1,6 +1,6 @@
 # 企业关联比对 Chrome 插件
 
-![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-74%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-1.1.0-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
+![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-102%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-1.4.0-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
 
 内部审计人员的 Chrome 浏览器扩展。手动在「风鸟 Riskbird」企业详情页采集多家单位的信息，自动比对法人、联系电话、邮箱、注册地址、主要人员和企业状态，输出风险等级、命中证据、可直接复制的审计结论，以及三表结构的 Excel 底稿。
 
@@ -8,8 +8,9 @@
 
 ## 主要能力
 
-- 采集当前页企业：企业名称、登记状态、注销/吊销/迁出/经营异常时间、法定代表人、注册地址、联系电话列表（含"更多"展开后的号码）、邮箱、主要人员、来源 URL、采集时间
-- 比对规则：法人/电话全等/邮箱全等/人员交叉为强命中；电话尾号/邮箱域名/地址 token 共现为疑似命中；注销、吊销、撤销、迁出、经营异常为高关注项
+- 采集当前页企业：企业名称、登记状态、成立日期、注销/吊销/迁出/经营异常时间、法定代表人、注册地址、联系电话列表（含"更多"展开后的号码）、邮箱、主要人员、历史变更（仅保留人员类与住所类；人员类用于同期任职比对，校正弹窗只读查看）、来源 URL、采集时间
+- 比对规则：法人/电话全等/邮箱全等/人员交叉/历史同期任职（确定重叠）为强命中；电话尾号/企业自有邮箱域名/地址 token 共现/历史任职待核实为疑似命中（QQ、163、Gmail 等公共邮箱域不参与域名命中）；注销、吊销、撤销、迁出、经营异常为高关注项
+- 历史同期任职：从「变更信息」还原每人在法定代表人、财务负责人、主要人员岗位上的任职区间；同一人两家企业区间确定重叠提示「历史同期任职」，任一侧起始日期未公示仅可能重叠提示「历史任职待核实」；以公示变更日期为界，历史「主要人员」不区分董事/监事/经理具体职务
 - 风险等级：高/中/低/无，依据强命中与高关注状态组合判定
 - 复制结论：可直接粘贴到审计底稿
 - 导出 Excel：包含"比对结论""证据明细""原始采集数据"三张工作表
@@ -51,7 +52,7 @@ npm install
 | --- | --- |
 | `npm run dev` | 持续监听构建到 `dist/` |
 | `npm run build` | 一次性生产构建 |
-| `npm test` | 运行 Vitest 单元测试（74 个用例）|
+| `npm test` | 运行 Vitest 单元测试（102 个用例）|
 | `npm run typecheck` | TypeScript 严格类型检查 |
 
 ## 开发提示
@@ -81,20 +82,20 @@ npm install
 5. 继续添加企业。超过 10 家时会显示"建议分批核查"提示，但仍允许继续生成结果。
 6. 点击「生成结果」侧边栏会显示风险等级、结论摘要和关键证据表。
 7. 可点击「打开明细页」查看完整证据表、原始采集数据、来源 URL；可点击「复制结论」粘贴到审计底稿；可点击「导出 Excel」下载 `.xlsx` 底稿。
-8. 历史记录区显示最近 5 条历史，每条记录都可重新打开明细页。
+8. 历史记录区显示最近 20 条历史，每条记录都可重新打开明细页。
 
 ## 字段缺失与校正
 
 - 字段不可见、需登录或页面未展示时，采集器记录为"未展示/字段缺失"。
 - 电话"更多"展开失败时，提示"电话更多未展开"。
-- 单个企业卡片支持「校正」按钮，可手动修正企业名称、状态、法人、地址、电话、邮箱。
+- 单个企业卡片支持「校正」按钮，可手动修正企业名称、状态、法人、地址、电话、邮箱；校正弹窗同时只读列出采集到的人员类、住所类历史变更，并标出其中参与人员比对的人员任职变更。
 
 ## 软上限与历史记录
 
-- 已采集企业超过 10 家时，结果中追加"已采集超过 10 家企业，建议分批核查重点关联线索"提示。
-- 每次「生成结果」自动写入一条历史记录。
+- 已采集企业超过 10 家时，侧边栏顶部提示"已采集企业较多，建议分批比对以便复核；当前仍可继续生成结果。"，同时在比对结果 warnings 中记录"已采集企业较多，建议分批比对以便复核"。
+- 采集满 2 家后自动生成比对并写入历史；手动点击「生成结果」刷新时，同一批企业就地更新该条记录。
 - 历史记录仅保留最近 20 条；写入第 21 条时自动删除最早一条。
-- 历史记录按生成时间倒序展示；列表显示前 3 家企业简称，超过 3 家显示"等 N 家"。
+- 历史记录按生成时间倒序展示；标题默认显示前 3 家企业全称，企业超过 3 家或名称过长时改用简称，超过 3 家追加"等 N 家"。
 - 历史记录可重新打开明细页、复制结论、导出 Excel。
 
 ## 技术架构
@@ -107,7 +108,7 @@ npm install
 | --- | --- | --- |
 | Content Script | `src/content/content.ts` | 在风鸟企业详情页读取 DOM，提取企业字段；不做关联判断 |
 | Background Service Worker | `src/background/background.ts` | Content Script 与 UI 之间的消息路由；当前采集、当前结果、最近 20 条历史记录的唯一可信来源 |
-| Side Panel | `src/sidepanel/sidepanel.ts` | 审计人员工作台：已采集列表、结果摘要、关键证据（最多 8 条）、历史记录（最多 5 条）、复制/导出/明细页入口 |
+| Side Panel | `src/sidepanel/sidepanel.ts` | 审计人员工作台：已采集列表、结果摘要、关键证据（最多 8 条）、历史记录（最多 20 条）、复制/导出/明细页入口 |
 | Detail Page | `src/detail/detail.ts` | 独立标签页：完整证据表、原始采集数据、来源 URL、采集时间；按 `?recordId=` 从 Background 读取历史 |
 
 ### 共享模块（`src/shared/`）
@@ -115,6 +116,7 @@ npm install
 - `types.ts` — `CompanyCapture` / `EvidenceItem` / `ComparisonResult` / `HistoryRecord` 与消息类型
 - `normalize.ts` — 姓名/电话/邮箱/地址/公司简称的纯函数标准化
 - `comparator.ts` — 两两配对的关联比对引擎
+- `roleTimeline.ts` — 从当前任职与历史变更重建每人的角色任职区间
 - `conclusion.ts` — 风险等级判定 + 复制结论文本生成
 - `excel.ts` — `xlsx` 三表底稿构造
 

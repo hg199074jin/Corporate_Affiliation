@@ -1,7 +1,9 @@
 import { readHistory, writeHistory } from "./storage";
+import { getCompanyDisplayName } from "../shared/format";
 import type { CompanyCapture, ComparisonResult, HistoryRecord } from "../shared/types";
 
 const HISTORY_LIMIT = 20;
+const MAX_FULL_NAME_LENGTH = 24;
 
 export async function appendHistoryRecord(result: ComparisonResult, now = Date.now()): Promise<HistoryRecord> {
   const currentHistory = await readHistory();
@@ -28,7 +30,7 @@ export async function appendHistoryRecord(result: ComparisonResult, now = Date.n
 }
 
 export function makeHistoryRecord(result: ComparisonResult, now = Date.now()): HistoryRecord {
-  const shortNames = result.companies.map((company) => company.shortName || company.companyName);
+  const shortNames = result.companies.map(getCompanyDisplayName);
 
   return {
     id: `history-${now}-${result.id}`,
@@ -42,14 +44,21 @@ export function makeHistoryRecord(result: ComparisonResult, now = Date.now()): H
 }
 
 export function buildHistoryTitle(companies: CompanyCapture[]): string {
-  const shortNames = companies.map((company) => company.shortName || company.companyName).filter(Boolean);
-  const leadingNames = shortNames.slice(0, 3).join("、");
+  const useShortNames = companies.length > 3;
+  const displayNames = companies
+    .map((company) =>
+      useShortNames || company.companyName.length > MAX_FULL_NAME_LENGTH
+        ? getCompanyDisplayName(company)
+        : company.companyName,
+    )
+    .filter(Boolean);
+  const leadingNames = displayNames.slice(0, 3).join("、");
 
-  if (shortNames.length <= 3) {
+  if (displayNames.length <= 3) {
     return leadingNames;
   }
 
-  return `${leadingNames} 等${shortNames.length}家`;
+  return `${leadingNames} 等${displayNames.length}家`;
 }
 
 function isSameComparisonScope(first: ComparisonResult, second: ComparisonResult): boolean {

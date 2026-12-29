@@ -1,5 +1,5 @@
 import { JSDOM } from "jsdom";
-import { extractRiskbirdV2Fields } from "../../src/content/riskbirdV2Extractor";
+import { collectRiskbirdBusinessInfo, extractRiskbirdV2Fields } from "../../src/content/riskbirdV2Extractor";
 
 describe("riskbird V2 module extraction", () => {
   it("extracts structured shareholders, controllers, equity, branches, groups and public event tables", () => {
@@ -65,5 +65,51 @@ describe("riskbird V2 module extraction", () => {
     expect(fields.addressRecords?.some((item) => item.kind === "communication" && item.address.includes("通信路9号"))).toBe(true);
     expect(fields.addressRecords?.some((item) => item.kind === "business" && item.address.includes("经营路10号"))).toBe(true);
     expect(fields.moduleStatus?.shareholders.state).toBe("loaded");
+  });
+});
+
+describe("Riskbird business-information tab supplement", () => {
+  it("clicks the business-info tab, collects bidding/licenses/customers/annual links, and restores the original tab", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-top">
+        <div class="info-tabs-item info-tabs-item-checked">基本信息 2</div>
+        <div class="info-tabs-item">经营信息 64</div>
+      </div>
+      <div id="page"></div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    dom.window.scrollTo = (() => undefined) as typeof dom.window.scrollTo;
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-item"));
+    const page = document.getElementById("page")!;
+    const basicHtml = "<p>基本信息</p>";
+    const businessHtml = `
+      <table><thead><tr><th>序号</th><th>公告标题</th><th>企业角色</th><th>招标方</th><th>公告类型</th><th>项目预算</th><th>地区</th><th>公告日期</th><th>内容</th></tr></thead>
+        <tbody><tr><td>1</td><td>某采购项目公告</td><td>候选人</td><td>某采购人</td><td>中标公告</td><td>100万元</td><td>河南</td><td>2024-04-01</td><td>详情</td></tr></tbody></table>
+      <table><thead><tr><th>序号</th><th>许可文件编号/证书编号</th><th>许可文件名称</th><th>许可内容</th><th>许可机关</th><th>有效期自</th><th>有效期至</th><th>内容</th></tr></thead>
+        <tbody><tr><td>1</td><td>LIC-001</td><td>某许可证</td><td>许可内容</td><td>某机关</td><td>2020-01-01</td><td>2030-01-01</td><td>详情</td></tr></tbody></table>
+      <table><thead><tr><th>序号</th><th>客户名称</th><th>经营状态</th><th>合作次数</th><th>合作金额（万元）</th><th>合作日期</th><th>数据来源</th><th>所有合作</th></tr></thead>
+        <tbody><tr><td>1</td><td>某客户</td><td>在营</td><td>3</td><td>50</td><td>2024-01-01</td><td>公告</td><td>详情</td></tr></tbody></table>
+      <a href="/detail/annualReport/eX?arCheYear=2024">2024年度报告 2025-03-01</a>
+    `;
+    page.innerHTML = basicHtml;
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((item) => item.classList.toggle("info-tabs-item-checked", item === tab));
+        page.innerHTML = index === 1 ? businessHtml : basicHtml;
+      });
+    });
+
+    const result = await collectRiskbirdBusinessInfo(document, 0);
+
+    expect(result.warnings).toEqual([]);
+    expect(result.fields.biddingRecords?.[0]).toMatchObject({ title: "某采购项目公告", role: "候选人" });
+    expect(result.fields.administrativeLicenses?.[0]).toMatchObject({ certificateNo: "LIC-001" });
+    expect(result.fields.customers?.[0]).toMatchObject({ customerName: "某客户", cooperationCount: 3 });
+    expect(result.fields.annualReportLinks?.[0]).toMatchObject({ year: 2024 });
+    expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
+    expect(page.textContent).toContain("基本信息");
   });
 });

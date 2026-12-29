@@ -1,4 +1,5 @@
 import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
+import { collectRiskbirdBusinessInfo } from "./riskbirdV2Extractor";
 import {
   collectRiskbirdPersonnelChanges,
   expandRiskbirdPhoneMenus,
@@ -38,11 +39,33 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     prepareRiskbirdDynamicSections(document)
       .then(() => expandRiskbirdPhoneMenus(document))
       .then(() => collectRiskbirdPersonnelChanges(document))
-      .then((personnelChanges) => {
+      .then(async (personnelChanges) => {
+        const capture = extractRiskbirdCompany(document, Date.now(), personnelChanges);
+        const supplement = await collectRiskbirdBusinessInfo(document);
+        capture.biddingRecords =
+          supplement.fields.biddingRecords && supplement.fields.biddingRecords.length > 0
+            ? supplement.fields.biddingRecords
+            : capture.biddingRecords;
+        capture.administrativeLicenses =
+          supplement.fields.administrativeLicenses && supplement.fields.administrativeLicenses.length > 0
+            ? supplement.fields.administrativeLicenses
+            : capture.administrativeLicenses;
+        capture.customers =
+          supplement.fields.customers && supplement.fields.customers.length > 0
+            ? supplement.fields.customers
+            : capture.customers;
+        capture.annualReportLinks =
+          supplement.fields.annualReportLinks && supplement.fields.annualReportLinks.length > 0
+            ? supplement.fields.annualReportLinks
+            : capture.annualReportLinks;
+        if (supplement.fields.moduleStatus) {
+          capture.moduleStatus = { ...(capture.moduleStatus ?? {}), ...supplement.fields.moduleStatus };
+        }
+        capture.warnings = Array.from(new Set([...capture.warnings, ...supplement.warnings]));
         sendResponse({
           type: "capture.currentPage.result",
           ok: true,
-          data: extractRiskbirdCompany(document, Date.now(), personnelChanges),
+          data: capture,
         });
       })
       .catch((error) => {

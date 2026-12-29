@@ -87,6 +87,101 @@ export function extractRiskbirdV2Fields(
   };
 }
 
+export async function collectRiskbirdBusinessInfo(
+  document: Document,
+  waitMs = 300,
+): Promise<{ fields: Partial<CompanyCapture>; warnings: string[] }> {
+  const warnings: string[] = [];
+  const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-top .info-tabs-item"));
+  const targetTab = tabs.find((tab) => cleanText(tab.textContent).startsWith("经营信息"));
+  if (!targetTab) {
+    return { fields: {}, warnings };
+  }
+  const originalTab =
+    tabs.find((tab) => cleanText(tab.className).includes("info-tabs-item-checked")) ??
+    tabs.find((tab) => cleanText(tab.textContent).startsWith("基本信息")) ??
+    tabs[0] ??
+    null;
+  const view = document.defaultView;
+  const originalScrollX = view?.scrollX ?? 0;
+  const originalScrollY = view?.scrollY ?? 0;
+  const alreadyActive = cleanText(targetTab.className).includes("info-tabs-item-checked");
+
+  if (!alreadyActive) {
+    targetTab.click();
+    await sleep(waitMs);
+  }
+  if (waitMs > 0) {
+    await waitForBusinessRows(document, waitMs > 0 ? Math.max(2500, waitMs * 8) : 0);
+  }
+  const hasRows = businessTablesHaveRows(document);
+  if (!hasRows && waitMs > 0) {
+    warnings.push("经营信息页签数据未返回或仍在加载，招投标/行政许可/客户/年报链接可能不完整");
+  }
+  const fields = extractRiskbirdV2Fields(document, cleanText(document.body?.textContent), null, []);
+  if (!alreadyActive && originalTab) {
+    originalTab.click();
+    await sleep(waitMs);
+    view?.scrollTo(originalScrollX, originalScrollY);
+  }
+  return {
+    fields: {
+      biddingRecords: fields.biddingRecords ?? [],
+      administrativeLicenses: fields.administrativeLicenses ?? [],
+      customers: fields.customers ?? [],
+      annualReportLinks: fields.annualReportLinks ?? [],
+      moduleStatus: fields.moduleStatus
+        ? {
+            biddingRecords: fields.moduleStatus.biddingRecords,
+            administrativeLicenses: fields.moduleStatus.administrativeLicenses,
+            customers: fields.moduleStatus.customers,
+            annualReportLinks: fields.moduleStatus.annualReportLinks,
+          }
+        : undefined,
+    },
+    warnings,
+  };
+}
+
+async function waitForBusinessRows(document: Document, timeoutMs: number): Promise<void> {
+  if (timeoutMs <= 0) {
+    return;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (businessTablesHaveRows(document)) {
+      return;
+    }
+    await sleep(120);
+  }
+}
+
+function businessTablesHaveRows(document: Document): boolean {
+  for (const table of Array.from(document.querySelectorAll("table"))) {
+    if ((table as HTMLElement).offsetParent === null) {
+      continue;
+    }
+    const headers = Array.from(table.querySelectorAll("thead th")).map((cell) => cleanText(cell.textContent));
+    if (!headers.some((header) => /公告标题|客户名称|许可文件编号|许可文件名称/.test(header))) {
+      continue;
+    }
+    if (table.querySelectorAll("tbody tr .xs-skeleton").length > 0) {
+      continue;
+    }
+    const hasContent = Array.from(table.querySelectorAll("tbody tr")).some(
+      (row) => cleanText(row.textContent).length > 8,
+    );
+    if (hasContent) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sleep(waitMs: number): Promise<void> {
+  return waitMs > 0 ? new Promise((resolve) => setTimeout(resolve, waitMs)) : Promise.resolve();
+}
+
 function statusOf(count: number, name: string): { state: "loaded" | "empty"; expected: null; collected: number; note?: string } {
   return count > 0
     ? { state: "loaded", expected: null, collected: count }

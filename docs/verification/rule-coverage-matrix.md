@@ -26,7 +26,7 @@
 | A03 | 同楼栋/同层/相邻门牌/同园区分层弱匹配 | address.ts hierarchy/weak 比较；comparator addressSimilarity | 🟡 层级比较已测，园区级未全覆盖 |
 | A04 | 历史地址与当前/历史地址匹配并按时间展示 | extractor.addressRecords 由 current + 住所变更生成；v2Rules.analyzeHistoricalAddresses；extractor 单测 | ✅ |
 | A05 | 集中注册/产业园/托管地址降噪 | address.isCentralizedAddress 关键字识别；addressExact 降为 suspicious；测试 | 🟡 关键字清单可扩 |
-| R01 | 企业状态风险与关联组合分列、按日期提示 | statusAttention 独立字段/证据；pairAssessments 单独统计 highAttention；现有测试 | ✅ |
+| R01 | 企业状态风险与关联组合分列、按日期提示 | statusAttention 独立字段/证据；单有注销/异常等状态时关联风险仍为 none，但摘要/结论文本列示高关注事项与日期；有强命中+高关注仍可达高风险；pairAssessments 单独统计 highAttention；结论测试 | ✅ |
 | R02 | 同名不同信用代码不得合并；简称不作主键 | session 按 id/sourceUrl/同 USCC 去重；同名不同 USCC 且不同来源保持两条；测试覆盖 | ✅ |
 
 ## G2（17 项）

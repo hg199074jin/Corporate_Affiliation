@@ -91,7 +91,7 @@
 
 ## 8. 开发者回归
 
-- [ ] `npm test` 全部通过（125 个用例）。
+- [ ] `npm test` 全部通过（126 个用例）。
 - [ ] `npm run typecheck` 无错误。
 - [ ] `npm run build` 生成 `dist/` 完整产物。
 - [ ] 风鸟页面 DOM 变化后，仅需调整 `src/content/riskbirdSelectors.ts` 与 `riskbirdExtractor.ts`，无需改动 `src/shared/` 与 `src/background/`。

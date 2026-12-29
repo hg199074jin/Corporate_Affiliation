@@ -91,6 +91,14 @@ describe("buildComparisonConclusion", () => {
     expect(result.conclusion).toContain("未发现明显关联");
   });
 
+  it("keeps high-attention status separate from association risk when no association clue exists", () => {
+    const result = conclusion([evidence("statusAttention", "statusAttention")]);
+
+    expect(result.riskLevel).toBe("none");
+    expect(result.summary).toContain("高关注状态");
+    expect(result.conclusion).toContain("企业状态高关注事项");
+  });
+
   it("includes follow-up audit checks in the conclusion text", () => {
     const result = conclusion([evidence("exactPhone", "strong")]);
 

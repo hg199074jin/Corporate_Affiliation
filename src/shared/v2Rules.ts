@@ -484,7 +484,7 @@ export function buildPairAssessments(companies: CompanyCapture[], evidence: Evid
         riskLevel = "high";
       } else if (strongHits.length === 1 || suspiciousHits.length >= 2) {
         riskLevel = "medium";
-      } else if (suspiciousHits.length === 1 || attentionHits.length >= 1) {
+      } else if (suspiciousHits.length === 1) {
         riskLevel = "low";
       }
       assessments.push({

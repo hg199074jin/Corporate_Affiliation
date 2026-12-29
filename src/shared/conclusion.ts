@@ -96,10 +96,19 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
   const warnings = companies.flatMap((company) => company.warnings);
 
   if (riskLevel === "none") {
+    const statusNote =
+      statusAttentionHits.length > 0
+        ? `另存在${statusAttentionHits.length}项企业状态高关注事项：${statusAttentionHits
+            .map((item) => `${item.fieldLabel}：${item.description}`)
+            .join("；")}。`
+        : "";
     return {
       riskLevel,
-      summary: "未发现明显关联",
-      conclusion: `本次比对范围为${scope}。基于已采集字段，未发现明显关联线索。建议结合业务合同、资金流水、发票流向进一步核查。`,
+      summary:
+        statusAttentionHits.length > 0
+          ? `未发现明显关联，存在${statusAttentionHits.length}项高关注状态`
+          : "未发现明显关联",
+      conclusion: `本次比对范围为${scope}。基于已采集字段，未发现明显关联线索。${statusNote}建议结合业务合同、资金流水、发票流向进一步核查。`,
       warnings,
     };
   }
@@ -192,7 +201,7 @@ function decideRiskLevel(
     return "medium";
   }
 
-  if (suspiciousCount === 1 || statusAttentionCount >= 1) {
+  if (suspiciousCount === 1) {
     return "low";
   }
 

@@ -121,4 +121,21 @@ describe("v2 equity, control and public event rules", () => {
     expect(path?.description).toContain("乙实业");
     expect(path?.description).toContain("丙科技");
   });
+
+  it("matches a registered address against another company's communication/business address as A02", () => {
+    const address = "河南省郑州市金水区花园路88号1号楼2单元301室";
+    const a = company("companyA", { companyName: "甲公司", address });
+    const b = company("companyB", {
+      companyName: "乙公司",
+      address: "河南省洛阳市涧西区另一条路7号",
+      addressRecords: [{ address, kind: "communication", date: null, sourceSection: "工商信息-通信地址" }],
+    });
+
+    const result = compareCompanies([a, b], 8000);
+    const crossField = result.evidence.find((item) => item.kind === "historicalAddress" && item.fieldLabel === "跨字段地址");
+
+    expect(crossField).toBeDefined();
+    expect(crossField?.ruleId).toBe("A02");
+    expect(crossField?.description).toContain("通信地址");
+  });
 });

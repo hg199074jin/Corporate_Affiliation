@@ -1,6 +1,6 @@
 # 企业关联比对 Chrome 插件
 
-![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-111%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-2.0.0-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
+![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-113%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-2.0.0-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
 
 内部审计人员的 Chrome 浏览器扩展。手动在「风鸟 Riskbird」企业详情页采集多家单位的信息，自动比对法人、联系电话、邮箱、注册地址、主要人员和企业状态，输出风险等级、命中证据、可直接复制的审计结论，以及三表结构的 Excel 底稿。
 
@@ -56,7 +56,7 @@ npm install
 | --- | --- |
 | `npm run dev` | 持续监听构建到 `dist/` |
 | `npm run build` | 一次性生产构建 |
-| `npm test` | 运行 Vitest 单元测试（111 个用例）|
+| `npm test` | 运行 Vitest 单元测试（113 个用例）|
 | `npm run typecheck` | TypeScript 严格类型检查 |
 
 ## 开发提示

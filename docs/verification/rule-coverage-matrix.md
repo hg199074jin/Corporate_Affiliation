@@ -22,7 +22,7 @@
 | C05 | 同一非公共企业邮箱域名（公共域名排除） | emailDomain suspicious，公共域集合排除 qq/163/gmail 等；测试覆盖 | ✅ |
 | C06 | 传真/客服/招聘/官网联系方式 | 未提取该字段 | ❌ |
 | A01 | 当前注册地址省市区/楼栋/房间精确一致 | addressExact + 集中注册降噪；address.test/v2Rules | ✅ |
-| A02 | 注册地址与经营/通讯地址跨字段/同一仓储门店 | 仅采注册地址+历史地址，通信/经营地址未单独采集 | 🟡 |
+| A02 | 注册地址与经营/通讯地址跨字段/同一仓储门店 | 提取通信地址、经营场所/经营地址并纳入跨字段地址比对（historicalAddress，fieldLabel=跨字段地址，ruleId=A02）；v2Rules.test | ✅（注册-通信跨字段已测；同一仓储/门店文本特征待扩展） |
 | A03 | 同楼栋/同层/相邻门牌/同园区分层弱匹配 | address.ts hierarchy/weak 比较；comparator addressSimilarity | 🟡 层级比较已测，园区级未全覆盖 |
 | A04 | 历史地址与当前/历史地址匹配并按时间展示 | extractor.addressRecords 由 current + 住所变更生成；v2Rules.analyzeHistoricalAddresses；extractor 单测 | ✅ |
 | A05 | 集中注册/产业园/托管地址降噪 | address.isCentralizedAddress 关键字识别；addressExact 降为 suspicious；测试 | 🟡 关键字清单可扩 |

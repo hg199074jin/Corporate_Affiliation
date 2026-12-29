@@ -349,3 +349,22 @@ tr:last-child td {
   font-size: 12px;
   line-height: 1.6;
 }
+
+.row-excluded {
+  opacity: 0.55;
+}
+
+.review-cell {
+  white-space: nowrap;
+}
+
+.review-btn {
+  border: 1px solid #c8d2df;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #475467;
+  font-size: 11px;
+  padding: 2px 6px;
+  margin-left: 4px;
+  cursor: pointer;
+}

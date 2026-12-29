@@ -9,6 +9,8 @@ describe("riskbird V2 module extraction", () => {
         <tr><th>企业类型</th><td>有限责任公司（自然人投资或控股）复制</td></tr>
         <tr><th>注册资本</th><td>1000万元人民币复制</td></tr>
         <tr><th>曾用名</th><td>甲公司（曾用名）</td></tr>
+        <tr><th>通信地址</th><td>河南省郑州市金水区通信路9号</td></tr>
+        <tr><th>经营场所</th><td>河南省郑州市金水区经营路10号</td></tr>
       </tbody></table>
       <table><thead><tr><th>序号</th><th>股东名称</th><th>认缴出资比例</th><th>认缴出资额(万元)</th><th>认缴出资日期</th><th>最终受益股份</th></tr></thead>
         <tbody><tr><td>1</td><td><a href="/person/x.html?personName=张三">张三</a></td><td>60.00%</td><td>600</td><td>2020-01-01</td><td>60.00%</td></tr>
@@ -58,6 +60,8 @@ describe("riskbird V2 module extraction", () => {
     expect(fields.customers?.[0]).toMatchObject({ customerName: "某客户", cooperationCount: 3 });
     expect(fields.annualReportLinks?.[0]).toMatchObject({ year: 2024, publishDate: "2025-03-01" });
     expect(fields.addressRecords?.some((item) => item.kind === "historical")).toBe(true);
+    expect(fields.addressRecords?.some((item) => item.kind === "communication" && item.address.includes("通信路9号"))).toBe(true);
+    expect(fields.addressRecords?.some((item) => item.kind === "business" && item.address.includes("经营路10号"))).toBe(true);
     expect(fields.moduleStatus?.shareholders.state).toBe("loaded");
   });
 });

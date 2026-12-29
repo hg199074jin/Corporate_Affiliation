@@ -378,6 +378,16 @@ export interface ExportExcelMessage {
 
 export type ExportExcelResult = MessageResponse<"export.excel.result", { filename: string; dataUrl: string }>;
 
+export interface ReviewSetMessage {
+  type: "review.set";
+  recordId: string;
+  evidenceId: string;
+  status: "unreviewed" | "confirmed" | "excluded";
+  reason?: string;
+}
+
+export type ReviewSetResult = MessageResponse<"review.set.result", { record: HistoryRecord }>;
+
 export interface ProjectsListMessage {
   type: "projects.list";
 }
@@ -422,7 +432,9 @@ export type ExtensionMessage =
   | ProjectSaveMessage
   | ProjectSaveResult
   | ProjectDeleteMessage
-  | ProjectDeleteResult;
+  | ProjectDeleteResult
+  | ReviewSetMessage
+  | ReviewSetResult;
 
 export type ExtensionRequest =
   | CaptureCurrentPageRequest
@@ -436,7 +448,8 @@ export type ExtensionRequest =
   | ExportExcelMessage
   | ProjectsListMessage
   | ProjectSaveMessage
-  | ProjectDeleteMessage;
+  | ProjectDeleteMessage
+  | ReviewSetMessage;
 
 export type ExtensionResult =
   | CaptureCurrentPageResult
@@ -450,4 +463,5 @@ export type ExtensionResult =
   | ExportExcelResult
   | ProjectsListResult
   | ProjectSaveResult
-  | ProjectDeleteResult;
+  | ProjectDeleteResult
+  | ReviewSetResult;

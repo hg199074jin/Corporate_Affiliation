@@ -78,8 +78,18 @@ export function analyzeCurrentAddressDraft(first: CompanyCapture, second: Compan
 
 export function analyzeHistoricalAddresses(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft[] {
   const drafts: RuleEvidenceDraft[] = [];
-  const leftRecords = first.addressRecords ?? [];
-  const rightRecords = second.addressRecords ?? [];
+  const leftRecords =
+    first.addressRecords && first.addressRecords.length > 0
+      ? first.addressRecords
+      : first.address
+        ? [{ address: first.address, kind: "registered" as const, date: null, sourceSection: "工商信息-注册地址" }]
+        : [];
+  const rightRecords =
+    second.addressRecords && second.addressRecords.length > 0
+      ? second.addressRecords
+      : second.address
+        ? [{ address: second.address, kind: "registered" as const, date: null, sourceSection: "工商信息-注册地址" }]
+        : [];
   for (const left of leftRecords) {
     for (const right of rightRecords) {
       if (left.kind === "registered" && right.kind === "registered") {
@@ -90,16 +100,19 @@ export function analyzeHistoricalAddresses(first: CompanyCapture, second: Compan
         continue;
       }
       const centralized = parseAddress(left.address).isCentralized || parseAddress(right.address).isCentralized;
+      const isCrossField =
+        (left.kind === "communication" || left.kind === "business" || right.kind === "communication" || right.kind === "business") &&
+        !(left.kind === "historical" && right.kind === "historical");
       drafts.push({
         kind: "historicalAddress",
         strength: match.level === "exact" && !centralized ? "suspicious" : "suspicious",
         riskLevel: "low",
-        fieldLabel: "历史地址",
+        fieldLabel: isCrossField ? "跨字段地址" : "历史地址",
         matchedValue: `${left.address} ↔ ${right.address}`,
         originalValues: [left.address, right.address],
         normalizedValues: [match.level],
-        description: `历史地址匹配（${match.reason}）：${first.shortName || first.companyName}「${left.address}」（${left.date ?? "当前"}，${left.sourceSection}）与${second.shortName || second.companyName}「${right.address}」（${right.date ?? "当前"}，${right.sourceSection}），请按时间核对实际经营/注册地址`,
-        ruleId: "A04",
+        description: `${isCrossField ? "跨字段地址匹配" : "历史地址匹配"}（${match.reason}）：${first.shortName || first.companyName}「${left.address}」（${left.date ?? "当前"}，${left.sourceSection}）与${second.shortName || second.companyName}「${right.address}」（${right.date ?? "当前"}，${right.sourceSection}），请按时间核对实际经营/注册地址`,
+        ruleId: isCrossField ? "A02" : "A04",
         riskPriority: centralized ? "L" : "M",
         evidenceConfidence: match.level === "exact" ? "high" : "medium",
         relationType: "historical_address_match",
@@ -340,7 +353,7 @@ export function buildPairAssessments(companies: CompanyCapture[], evidence: Evid
     for (let j = i + 1; j < companies.length; j += 1) {
       const first = companies[i];
       const second = companies[j];
-      const pairEvidence = evidence.filter((item) => {
+      const pairEvidence = evidence.filter((item) => item.reviewStatus !== "excluded").filter((item) => {
         if (item.companyIds.length === 2) {
           return item.companyIds.includes(first.id) && item.companyIds.includes(second.id);
         }

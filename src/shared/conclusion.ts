@@ -58,19 +58,23 @@ interface EvidenceFact {
 
 export function buildCopyConclusionText(result: ComparisonResult): string {
   const scope = result.companies.map((company) => company.companyName).join("、");
+  const activeEvidence = result.evidence.filter((item) => item.reviewStatus !== "excluded");
   const matchedFacts =
-    result.evidence.length > 0
-      ? result.evidence.map((item, index) => `${index + 1}. ${item.fieldLabel}：${item.description}`).join("\n")
+    activeEvidence.length > 0
+      ? activeEvidence.map((item, index) => `${index + 1}. ${item.fieldLabel}：${item.description}`).join("\n")
       : "未发现明显关联线索。";
-  const statusAttentionHits = result.evidence.filter((item) => item.strength === "statusAttention");
+  const statusAttentionHits = activeEvidence.filter((item) => item.strength === "statusAttention");
   const statusFacts = statusAttentionHits.length > 0 ? statusAttentionHits.map((item) => item.description).join("；") : "无。";
+  const excludedCount = result.evidence.length - activeEvidence.length;
 
   return [
     `比对范围：${scope}`,
     `风险结论：${result.summary}`,
     `匹配事实：\n${matchedFacts}`,
     `高关注状态：${statusFacts}`,
+    ...(excludedCount > 0 ? [`人工核查：已排除 ${excludedCount} 条证据（原始证据与排除决定保留在证据明细）。`] : []),
     "建议进一步核查：请结合实际控制人、联系方式、办公地址、资金流水、合同签署、发票开具和货物流向，对关联关系及交易真实性执行进一步核查。",
+    "核查口径：以上为基于风鸟免费网页公开信息的关联筛查线索，不代表法定关联方或违法认定；字段未采集/未展示不等于没有关联，请结合业务发生日期与原始资料核实。",
   ].join("\n");
 }
 

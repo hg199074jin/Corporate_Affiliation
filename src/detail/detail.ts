@@ -10,6 +10,7 @@ import type {
   ExportExcelResult,
   HistoryGetResult,
   HistoryRecord,
+  ReviewSetResult,
   RiskLevel,
 } from "../shared/types";
 
@@ -104,8 +105,44 @@ function renderRecord(record: HistoryRecord): void {
 
   elements.companyList.innerHTML = result.companies.map(renderCompanyCard).join("");
   elements.evidenceTable.innerHTML = renderEvidenceTable(result.evidence);
+  bindEvidenceReviewButtons();
   elements.rawTable.innerHTML = renderRawTable(result.companies);
   renderRelationGraph(result);
+}
+
+function bindEvidenceReviewButtons(): void {
+  for (const button of elements.evidenceTable.querySelectorAll<HTMLButtonElement>("[data-review-evidence]")) {
+    button.addEventListener("click", () => {
+      const evidenceId = button.dataset.reviewEvidence;
+      const status = button.dataset.reviewStatus as "unreviewed" | "confirmed" | "excluded" | undefined;
+      if (evidenceId && status) {
+        void setEvidenceReview(evidenceId, status);
+      }
+    });
+  }
+}
+
+async function setEvidenceReview(evidenceId: string, status: "unreviewed" | "confirmed" | "excluded"): Promise<void> {
+  if (!currentRecord) {
+    return;
+  }
+  try {
+    const response = await sendMessage<ReviewSetResult>({
+      type: "review.set",
+      recordId: currentRecord.id,
+      evidenceId,
+      status,
+      reason: status === "excluded" ? "人工核实后排除" : undefined,
+    });
+    if (!response.ok) {
+      throw new Error(response.error);
+    }
+    currentRecord = response.data.record;
+    renderRecord(currentRecord);
+    elements.status.textContent = status === "excluded" ? "已排除该证据并重算风险" : status === "confirmed" ? "已确认该证据" : "已恢复该证据";
+  } catch (error) {
+    elements.status.textContent = `核实状态更新失败：${error instanceof Error ? error.message : "未知错误"}`;
+  }
 }
 
 function renderRelationGraph(result: ComparisonResult): void {
@@ -215,22 +252,29 @@ function renderPersonnelChanges(company: CompanyCapture): string {
 
 function renderEvidenceTable(evidence: EvidenceItem[]): string {
   if (evidence.length === 0) {
-    return '<tr><td colspan="6" class="empty-cell">暂无证据</td></tr>';
+    return '<tr><td colspan="7" class="empty-cell">暂无证据</td></tr>';
   }
 
   return evidence
-    .map(
-      (item) => `
-        <tr>
+    .map((item) => {
+      const status = item.reviewStatus ?? "unreviewed";
+      const statusLabel = status === "excluded" ? "已排除" : status === "confirmed" ? "已确认" : "未核实";
+      const actions =
+        status === "excluded"
+          ? `<button type="button" class="review-btn" data-review-evidence="${item.id}" data-review-status="unreviewed">恢复</button>`
+          : `<button type="button" class="review-btn" data-review-evidence="${item.id}" data-review-status="confirmed">确认</button><button type="button" class="review-btn" data-review-evidence="${item.id}" data-review-status="excluded">排除</button>`;
+      return `
+        <tr class="${status === "excluded" ? "row-excluded" : ""}">
           <td>${escapeHtml(item.fieldLabel)}</td>
           <td>${escapeHtml(item.companyNames.join("、"))}</td>
           <td>${escapeHtml(item.matchedValue)}</td>
           <td>${escapeHtml(STRENGTH_LABELS[item.strength])}</td>
           <td>${escapeHtml(RISK_LABELS[item.riskLevel])}</td>
           <td>${escapeHtml(item.description)}</td>
+          <td class="review-cell"><span>${statusLabel}</span>${actions}</td>
         </tr>
-      `,
-    )
+      `;
+    })
     .join("");
 }
 

@@ -46,7 +46,9 @@ export function extractRiskbirdV2Fields(
   const registeredCapital = extractValueByLabel(document, ["注册资本"]) || null;
   const formerNameText = extractValueByLabel(document, ["曾用名"]);
   const formerNames = formerNameText && !/^(暂无|无|-)$/.test(formerNameText) ? [formerNameText] : [];
-  const addressRecords = buildAddressRecords(currentAddress, retainedChanges);
+  const communicationAddress = extractValueByLabel(document, ["通信地址"]);
+  const businessAddress = extractValueByLabel(document, ["经营场所", "经营地址"]);
+  const addressRecords = buildAddressRecords(currentAddress, retainedChanges, communicationAddress, businessAddress);
 
   return {
     creditCode,
@@ -529,10 +531,18 @@ function extractAnnualReportLinks(document: Document): AnnualReportLink[] {
 function buildAddressRecords(
   currentAddress: string | null,
   changes: Array<{ date: string; item: string; before: string; after: string }>,
+  communicationAddress: string,
+  businessAddress: string,
 ): AddressRecord[] {
   const records: AddressRecord[] = [];
   if (currentAddress) {
     records.push({ address: currentAddress, kind: "registered", date: null, sourceSection: "工商信息-注册地址" });
+  }
+  if (communicationAddress) {
+    records.push({ address: communicationAddress, kind: "communication", date: null, sourceSection: "工商信息-通信地址" });
+  }
+  if (businessAddress) {
+    records.push({ address: businessAddress, kind: "business", date: null, sourceSection: "工商信息-经营场所" });
   }
   for (const change of changes) {
     if (!/住所|地址|经营场所/.test(change.item)) {

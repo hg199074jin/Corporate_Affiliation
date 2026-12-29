@@ -1,5 +1,6 @@
 import { addCapture, clearCaptures, generateComparison, getCurrentState, openDetail } from "./session";
-import { readHistory, readProjects, writeProjects } from "./storage";
+import { readCurrentComparison, readHistory, readProjects, writeCurrentComparison, writeHistory, writeProjects } from "./storage";
+import { recomputeResultWithReviews } from "../shared/review";
 import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
 import type { CaptureCurrentPageResult, ExtensionRequest, ExtensionResult } from "../shared/types";
 
@@ -88,6 +89,33 @@ export async function handleExtensionMessage(message: ExtensionRequest): Promise
       const nextProjects = projects.filter((item) => item.id !== message.projectId);
       await writeProjects(nextProjects);
       return { type: "projects.delete.result", ok: true, data: { projects: nextProjects } };
+    }
+
+    case "review.set": {
+      const history = await readHistory();
+      const record = history.find((item) => item.id === message.recordId);
+      if (!record) {
+        return { type: "review.set.result", ok: false, error: "记录不存在或已被清理" };
+      }
+      const evidence = record.result.evidence.find((item) => item.id === message.evidenceId);
+      if (!evidence) {
+        return { type: "review.set.result", ok: false, error: "证据不存在" };
+      }
+      evidence.reviewStatus = message.status;
+      evidence.exclusionReason = message.status === "excluded" ? message.reason ?? "" : undefined;
+      record.result = recomputeResultWithReviews(record.result);
+      record.updatedAt = Date.now();
+      await writeHistory(history);
+      const current = await readCurrentComparison();
+      if (current && current.id === record.result.id) {
+        const currentEvidence = current.evidence.find((item) => item.id === message.evidenceId);
+        if (currentEvidence) {
+          currentEvidence.reviewStatus = message.status;
+          currentEvidence.exclusionReason = message.status === "excluded" ? message.reason ?? "" : undefined;
+          await writeCurrentComparison(recomputeResultWithReviews(current));
+        }
+      }
+      return { type: "review.set.result", ok: true, data: { record } };
     }
 
     default:

@@ -99,12 +99,10 @@ function collectTables(document: Document): TableData[] {
       const headerCells = Array.from(table.querySelectorAll("thead th, thead td"));
       const headers =
         headerCells.length > 0
-          ? headerCells.map((cell) => cleanText(cell.textContent))
-          : Array.from(table.querySelectorAll("tbody tr:first-child th, tbody tr:first-child td")).map((cell) =>
-              cleanText(cell.textContent),
-            );
+          ? headerCells.map(cleanCellText)
+          : Array.from(table.querySelectorAll("tbody tr:first-child th, tbody tr:first-child td")).map(cleanCellText);
       const rows = Array.from(table.querySelectorAll("tbody tr")).map((row) =>
-        Array.from(row.querySelectorAll("td, th")).map((cell) => cleanText(cell.textContent)),
+        Array.from(row.querySelectorAll("td, th")).map(cleanCellText),
       );
       return { headers, rows };
     })
@@ -193,7 +191,7 @@ function extractNameFromCell(cell: Element | null | undefined): string {
       // ignore invalid link
     }
   }
-  const text = cleanText(cell.textContent);
+  const text = cleanCellText(cell);
   const compact = text.replace(/\s+/g, "");
   const organization = compact.match(/^.{0,4}?(.+?(?:公司|企业|合伙|事务所|中心|厂|店|合作社|集团|基金|银行|研究院))/);
   return organization ? organization[1] : compact;
@@ -601,6 +599,14 @@ function cleanFieldValue(value: string | null | undefined): string {
     .replace(/点击复制|点击|复制/g, "")
     .replace(/更多\s*\d*/g, "")
     .trim();
+}
+
+function cleanCellText(cell: Element): string {
+  const clone = cell.cloneNode(true) as Element;
+  for (const logo of Array.from(clone.querySelectorAll(".xs-ent-logo-box, .xs-ent-logo-text"))) {
+    logo.remove();
+  }
+  return cleanText(clone.textContent);
 }
 
 function cleanText(value: string | null | undefined): string {

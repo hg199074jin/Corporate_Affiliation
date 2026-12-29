@@ -17,7 +17,7 @@ describe("riskbird V2 module extraction", () => {
         <tbody><tr><td>1</td><td><a href="/person/x.html?personName=张三">张三</a></td><td>60.00%</td><td>600</td><td>2020-01-01</td><td>60.00%</td></tr>
         <tr><td>2</td><td>某某投资有限公司</td><td>40.00%</td><td>400</td><td>2020-01-01</td><td>40.00%</td></tr></tbody></table>
       <table><thead><tr><th>序号</th><th>实际控制人名称</th><th>实控人类型</th><th>最终受益股份</th><th>表决权比例</th></tr></thead>
-        <tbody><tr><td>1</td><td>张三</td><td>自然人</td><td>60.00%</td><td>60.00%</td></tr></tbody></table>
+        <tbody><tr><td>1</td><td><div class="xs-ent-logo-box">张</div><span>张三</span></td><td>自然人</td><td>60.00%</td><td>60.00%</td></tr></tbody></table>
       <table><thead><tr><th>序号</th><th>受益所有人名称</th><th>受益类型</th><th>最终受益股份</th><th>任职类型</th><th>识别方式</th></tr></thead>
         <tbody><tr><td>1</td><td>张三</td><td>直接或间接股东</td><td>60.00%</td><td>董事</td><td>持股25%以上</td></tr></tbody></table>
       <table><thead><tr><th>序号</th><th>受益股东名称</th><th>受益股东类型</th><th>最终受益股份</th><th>股权链</th><th>内容</th></tr></thead>

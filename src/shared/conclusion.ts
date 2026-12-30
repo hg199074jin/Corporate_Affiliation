@@ -1,7 +1,12 @@
 import { getCompanyDisplayName } from "./format";
 import { buildCompanyCoverageWarning } from "./coverage";
 import { RISK_LABELS } from "./labels";
-import { maxRiskLevel, scoreEvidenceFacts } from "./scoring";
+import {
+  groupAssociationEvidenceByPair,
+  isAuxiliaryFactKind,
+  maxRiskLevel,
+  scoreEvidenceFacts,
+} from "./scoring";
 import type { CompanyCapture, ComparisonResult, EvidenceItem, RiskLevel } from "./types";
 
 const PAIR_SPECIFIC_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
@@ -66,18 +71,10 @@ export function buildCopyConclusionText(result: ComparisonResult): string {
 export function buildComparisonConclusion(companies: CompanyCapture[], evidence: EvidenceItem[]): BuiltConclusion {
   const activeEvidence = evidence.filter((item) => item.reviewStatus !== "excluded");
   const statusAttentionHits = activeEvidence.filter((item) => item.strength === "statusAttention");
-  const pairGroups = new Map<string, EvidenceItem[]>();
-  for (const item of activeEvidence) {
-    if (item.strength === "statusAttention") {
-      continue;
-    }
-    const ids = Array.from(new Set(item.companyIds)).sort();
-    if (ids.length < 2) {
-      continue;
-    }
-    const key = ids.join("|");
-    pairGroups.set(key, [...(pairGroups.get(key) ?? []), item]);
-  }
+  const auxiliaryCount = activeEvidence.filter(
+    (item) => item.strength !== "statusAttention" && isAuxiliaryFactKind(item.kind),
+  ).length;
+  const pairGroups = groupAssociationEvidenceByPair(activeEvidence);
   const pairScores = Array.from(pairGroups.values()).map(scoreEvidenceFacts);
   const riskLevel = maxRiskLevel(pairScores.map((score) => score.riskLevel));
   const strongCount = pairScores.reduce((total, score) => total + score.strongFacts.length, 0);
@@ -93,21 +90,28 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
       : "";
 
   if (riskLevel === "none") {
+    const hasAuxiliary = auxiliaryCount > 0;
     const statusNote =
       statusAttentionHits.length > 0
         ? `另存在${statusAttentionHits.length}项企业状态高关注事项：${statusAttentionHits
             .map((item) => `${item.fieldLabel}：${item.description}`)
             .join("；")}。`
         : "";
+    const baseSummary = hasAuxiliary ? "仅发现辅助线索，不构成明显关联" : "未发现明显关联";
+    const extras: string[] = [];
+    if (statusAttentionHits.length > 0) {
+      extras.push(`存在${statusAttentionHits.length}项高关注状态`);
+    }
+    if (coverageWarnings.length > 0) {
+      extras.push("存在采集缺口，不能排除关联");
+    }
+    const baseConclusion = hasAuxiliary
+      ? `本次比对范围为${scope}。仅发现辅助线索，不构成明显关联，相关线索已列入证据明细供参考。`
+      : `本次比对范围为${scope}。基于已采集字段，未发现明显关联线索。`;
     return {
       riskLevel,
-      summary:
-        statusAttentionHits.length > 0
-          ? `未发现明显关联，存在${statusAttentionHits.length}项高关注状态${coverageWarnings.length > 0 ? "，存在采集缺口" : ""}`
-          : coverageWarnings.length > 0
-            ? "未发现明显关联，存在采集缺口，不能排除关联"
-            : "未发现明显关联",
-      conclusion: `本次比对范围为${scope}。基于已采集字段，未发现明显关联线索。${statusNote}${coverageNote}建议结合业务合同、资金流水、发票流向进一步核查。`,
+      summary: extras.length > 0 ? `${baseSummary}，${extras.join("，")}` : baseSummary,
+      conclusion: `${baseConclusion}${statusNote}${coverageNote}建议结合业务合同、资金流水、发票流向进一步核查。`,
       warnings,
     };
   }

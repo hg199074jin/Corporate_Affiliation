@@ -1,6 +1,6 @@
 # 企业关联比对 Chrome 插件
 
-![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-142%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-2.0.3-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
+![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-146%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-2.0.4-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
 
 内部审计人员的 Chrome 浏览器扩展。手动在「风鸟 Riskbird」企业详情页采集多家单位的信息，自动比对法人、联系电话、邮箱、注册地址、主要人员和企业状态，输出风险等级、命中证据、可直接复制的审计结论，以及三表结构的 Excel 底稿。
 
@@ -8,7 +8,7 @@
 
 ## V2.0 升级冻结计划（待开发）
 
-**[风鸟免费网页版 V2.0 一次性升级冻结方案](docs/superpowers/specs/2026-12-29-riskbird-affiliation-v2-frozen.md)**：仅依赖风鸟正常免费可见网页，覆盖 77 项规则/口径及 G0–G5 内部验收门；由本机 Agent 先实测 DOM 适配和字段可用性，再按同一任务完成增量开发，统一验收 V2.0。当前为 V2.0.3 候选版本，待审阅与最终验收，本计划不代表全部验收已完成。
+**[风鸟免费网页版 V2.0 一次性升级冻结方案](docs/superpowers/specs/2026-12-29-riskbird-affiliation-v2-frozen.md)**：仅依赖风鸟正常免费可见网页，覆盖 77 项规则/口径及 G0–G5 内部验收门；由本机 Agent 先实测 DOM 适配和字段可用性，再按同一任务完成增量开发，统一验收 V2.0。当前为 V2.0.4 候选版本，待审阅与最终验收，本计划不代表全部验收已完成。
 
 ## 主要能力
 
@@ -16,7 +16,7 @@
 - 分页采集与覆盖状态：基本信息、上市信息企业高管、经营信息等核心列表按模块真实分页逐页采集并恢复原页，记录页面显示总数、已采条数、总页数与已访问页数、时间范围；骨架屏超时、权限限制、未访问、真实零条、部分采集分别记录并在界面/Excel提示，不把未取得写成空
 - 比对规则：法人/电话全等/邮箱全等/人员交叉/历史同期任职（确定重叠）为强命中；电话尾号/企业自有邮箱域名/地址 token 共现/历史任职待核实为疑似命中（QQ、163、Gmail 等公共邮箱域不参与域名命中）；注销、吊销、撤销、迁出、经营异常为高关注项
 - 历史同期任职：从「变更信息」还原每人在法定代表人、财务负责人、主要人员岗位上的任职区间；同一人两家企业区间确定重叠提示「历史同期任职」，任一侧起始日期未公示仅可能重叠提示「历史任职待核实」；以公示变更日期为界，历史「主要人员」不区分董事/监事/经理具体职务
-- 风险等级：高/中/低/无；按独立企业对分别评估后取最高等级，同一姓名多角色、同一联系方式多来源去重，派生辅助线索不计分；企业状态高关注单独提示，不参与关联风险升级
+- 风险等级：高/中/低/无；按独立企业对分别评估后取最高等级，同一姓名多角色、同一联系方式多来源及同一有向持股边去重，当前/历史/跨字段地址按规范化地址事实去重；弱字段/公共服务线索不自动升级，派生辅助线索只提示不单独计分；企业状态高关注单独提示，不参与关联风险升级
 - 复制结论：可直接粘贴到审计底稿
 - 导出 Excel：包含"比对结论""证据明细""原始采集数据"三张工作表
 - 历史记录：本地保存最近 20 次比对结果（FIFO 截断），可重新打开
@@ -57,7 +57,7 @@ npm install
 | --- | --- |
 | `npm run dev` | 持续监听构建到 `dist/` |
 | `npm run build` | 一次性生产构建 |
-| `npm test` | 运行 Vitest 单元测试（142 个用例）|
+| `npm test` | 运行 Vitest 单元测试（146 个用例）|
 | `npm run typecheck` | TypeScript 严格类型检查 |
 
 ## 开发提示

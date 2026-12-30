@@ -266,6 +266,7 @@ export interface EvidenceItem {
   details?: string;
   ruleId?: string;
   ruleVersion?: string;
+  factKey?: string;
   identityStatus?: string;
   evidenceConfidence?: "exact" | "high" | "medium" | "low";
   relationType?: string;

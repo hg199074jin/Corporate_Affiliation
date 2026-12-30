@@ -1,5 +1,5 @@
 import { compareAddresses, coreDetail, parseAddress } from "./address";
-import { scoreEvidenceFacts } from "./scoring";
+import { evidenceAppliesToPair, scoreEvidenceFacts } from "./scoring";
 import type {
   CompanyCapture,
   EvidenceItem,
@@ -20,6 +20,7 @@ export interface RuleEvidenceDraft {
   description: string;
   ruleId?: string;
   riskPriority?: "H" | "M" | "L" | "info" | "dedup";
+  factKey?: string;
   identityStatus?: string;
   evidenceConfidence?: "exact" | "high" | "medium" | "low";
   relationType?: string;
@@ -456,12 +457,7 @@ export function buildPairAssessments(companies: CompanyCapture[], evidence: Evid
     for (let j = i + 1; j < companies.length; j += 1) {
       const first = companies[i];
       const second = companies[j];
-      const pairEvidence = evidence.filter((item) => item.reviewStatus !== "excluded").filter((item) => {
-        if (item.companyIds.length >= 2) {
-          return item.companyIds.includes(first.id) && item.companyIds.includes(second.id);
-        }
-        return item.companyIds.includes(first.id) || item.companyIds.includes(second.id);
-      });
+      const pairEvidence = evidence.filter((item) => evidenceAppliesToPair(item, first.id, second.id));
       const scored = scoreEvidenceFacts(pairEvidence);
       assessments.push({
         companyIds: [first.id, second.id],
@@ -614,7 +610,26 @@ function equityDraft(
     relationType,
     asOfPurchaseStatus: "current_only",
     originalText: path,
+    factKey: ruleId === "E01" ? equityFactKeyFromPath(path) ?? undefined : undefined,
   };
+}
+
+function equityFactKeyFromPath(path: string): string | null {
+  const [fromRaw, toRaw] = path.split("→");
+  if (!fromRaw || !toRaw) {
+    return null;
+  }
+  const normalize = (value: string): string =>
+    value
+      .replace(/（.*$/, "")
+      .replace(/\(.*$/, "")
+      .replace(/^分支机构\s*/, "")
+      .normalize("NFKC")
+      .replace(/\s+/g, "")
+      .toLowerCase();
+  const from = normalize(fromRaw);
+  const to = normalize(toRaw);
+  return from && to ? `equity:${from}->${to}` : null;
 }
 
 function controllerMap(company: CompanyCapture): Map<string, { name: string; roles: string[]; hasController: boolean }> {
@@ -649,7 +664,7 @@ function dedupeDrafts(drafts: RuleEvidenceDraft[]): RuleEvidenceDraft[] {
   const seen = new Set<string>();
   const results: RuleEvidenceDraft[] = [];
   for (const draft of drafts) {
-    const key = `${draft.kind}|${draft.matchedValue}|${draft.originalValues.join("|")}`;
+    const key = `${draft.kind}|${draft.matchedValue}|${draft.originalValues.join("|")}|${draft.originalText ?? ""}`;
     if (!seen.has(key)) {
       seen.add(key);
       results.push(draft);

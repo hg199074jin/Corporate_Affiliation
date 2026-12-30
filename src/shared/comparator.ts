@@ -139,6 +139,7 @@ export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.
         description: item.draft.description,
         ruleId: item.draft.ruleId,
         riskPriority: item.draft.riskPriority,
+        factKey: item.draft.factKey,
         identityStatus: item.draft.identityStatus,
         evidenceConfidence: item.draft.evidenceConfidence,
         relationType: item.draft.relationType,
@@ -749,6 +750,7 @@ function makeEvidence(input: {
   description: string;
   ruleId?: string;
   riskPriority?: "H" | "M" | "L" | "info" | "dedup";
+  factKey?: string;
   identityStatus?: string;
   evidenceConfidence?: "exact" | "high" | "medium" | "low";
   relationType?: string;
@@ -778,6 +780,7 @@ function makeEvidence(input: {
     description: input.description,
     ruleId,
     ruleVersion: "2.0",
+    factKey: input.factKey,
     identityStatus,
     evidenceConfidence: input.evidenceConfidence ?? (input.strength === "strong" ? "high" : "medium"),
     relationType: input.relationType ?? input.kind,

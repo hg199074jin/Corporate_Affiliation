@@ -27,7 +27,7 @@
 | A04 | 历史地址与当前/历史地址匹配并按时间展示 | extractor.addressRecords 由 current + 住所变更生成；v2Rules.analyzeHistoricalAddresses；extractor 单测 | ✅ |
 | A05 | 集中注册/产业园/托管地址降噪 | address.isCentralizedAddress 关键字识别；addressExact 降为 suspicious；测试 | 🟡 关键字清单可扩 |
 | R01 | 企业状态风险与关联组合分列、按日期提示 | statusAttention 独立字段/证据；总体风险按企业对独立评分后取最高等级；同一姓名多角色、同联系方式多来源、同一有向股权边、当前/历史/跨字段同地址均按规范化事实去重，3家及以上主体簇内事实不假定适用于每一对；弱/公共字段不自动升级，仅辅助线索时明确提示「仅发现辅助线索，不构成明显关联」；状态高关注只作独立提示，永不参与关联风险升级；摘要/结论/Excel/人工排除重算统一口径，含反例测试 | ✅ |
-| R02 | 同名不同信用代码不得合并；简称不作主键 | session 按 id/sourceUrl/同 USCC 去重；同名不同 USCC 且不同来源保持两条；测试覆盖 | ✅ |
+| R02 | 同名不同信用代码不得合并；简称不作主键 | session 按同 USCC 去重；项目/批次分析以 USCC 主体键优先，无代码旧记录按规范名兼容并唯一映射；同名不同代码保持两个主体，同码曾用名合并；重复批次不产生虚假组合；session/projects 测试覆盖 | ✅ |
 
 ## G2（17 项）
 
@@ -38,7 +38,7 @@
 | H03 | 一方当前一方历史 / 历史非同期流动 | historicalOverlap（当前+历史交叉）与 historicalSequential（非重叠）；测试 | ✅ |
 | H04 | 原股东退出/加入/互换/共同历史股东 | extractor 解析股东出资变更 `shareholderChanges`，roleTimeline 重建股东区间并与同名/同期逻辑联动；roleTimeline 单测 | 🟡 退出/加入区间已测；互换/复杂出资文本未全覆盖 |
 | H05 | 采购日前 1/3/6 月关键变更时间窗 | projects.ts classifyTiming/analyzeProject timingFacts；projects.test | 🟡 仅人员/住所 retained 变更；股东/控制等未覆盖 |
-| H06 | 采购后恢复/多企业同步变更 | projects.analyzeProject.synchronizedChanges：同批次不同企业 31 天内同类变更事实；未实现“恢复原状”判定 | 🟡 |
+| H06 | 采购后恢复/多企业同步变更 | projects.analyzeProject.synchronizedChanges：按 USCC 主体键识别同批次不同企业 31 天内同类变更事实，重复导入/保存逻辑批次先去重；未实现“恢复原状”判定 | 🟡 |
 | H07 | 原企业注销后人员新设/转移/曾用名追踪 | 当注销/吊销日期早于对方成立日期且同一人历史非同期时，historicalSequential 描述追加原企业退出/新设承接线索并标 ruleId=H07；曾用名自动追踪未做、需人工核实 | 🟡 |
 | H08 | 采购日回溯：标注当日有效/非同期/仅当前/未知 | EvidenceItem.asOfPurchaseStatus + effectivePeriod；各证据按 current_only/unknown 等写入；项目 timingFacts | 🟡 未对所有证据按采购日精确回溯 |
 | Y01 | 主页电话覆盖优先，按需年报历史值 | 默认采主页电话；年报按需未实现；年报链接元数据已采 | 🟡 |

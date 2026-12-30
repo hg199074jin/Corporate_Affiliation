@@ -105,12 +105,162 @@ describe("V2 audit projects", () => {
     });
     let project = base;
     for (let index = 0; index < 3; index += 1) {
-      project = addRecordAsBatch({ ...project, batches: project.batches }, record, { now: 200 + index });
+      project = addRecordAsBatch(
+        { ...project, batches: project.batches },
+        record,
+        {
+          now: 200 + index,
+          batchName: `真实批次${index + 1}`,
+          procurementDate: `2024-04-0${index + 1}`,
+        },
+      );
     }
     const analysis = analyzeProject(project);
 
     expect(analysis.fixedCombinations[0].count).toBe(3);
     expect(analysis.fixedCombinationAlerts).toHaveLength(1);
     expect(analysis.fixedCombinationAlerts[0].count).toBe(3);
+  });
+
+  it("does not create false repeated combinations when the same real batch is saved or imported twice", () => {
+    const base = createEmptyProject({
+      name: "重复保存",
+      auditedEntity: "甲方",
+      auditYear: "2024",
+      procurementMatter: "询价",
+      procurementDate: "2024-04-15",
+      now: 100,
+    });
+    const record = makeHistoryRecord(
+      compareCompanies([activeCompanyWithTwoPhones, activeCompanyWithMatchingPhone], 3800),
+      3801,
+    );
+    const once = addRecordAsBatch(base, record, {
+      batchName: "第一次保存",
+      procurementDate: "2024-04-15",
+      now: 200,
+    });
+    const regeneratedRecord = makeHistoryRecord(
+      compareCompanies(
+        [{ ...activeCompanyWithTwoPhones }, { ...activeCompanyWithMatchingPhone }],
+        3900,
+      ),
+      3901,
+    );
+    const twice = addRecordAsBatch(once, regeneratedRecord, {
+      batchName: "同名同日期重新保存",
+      procurementDate: "2024-04-15",
+      now: 300,
+    });
+
+    expect(twice.batches).toHaveLength(1);
+    expect(twice.batches[0].name).toBe("同名同日期重新保存");
+    expect(twice.records).toHaveLength(2);
+    expect(analyzeProject(twice).batchCount).toBe(1);
+    expect(analyzeProject(twice).fixedCombinations).toHaveLength(0);
+    expect(analyzeProject(twice).supplierFrequency.every((item) => item.batches === 1)).toBe(true);
+
+    const importedDuplicate = {
+      ...twice,
+      batches: [...twice.batches, { ...twice.batches[0], id: "batch-imported-copy" }],
+    };
+    const importedAnalysis = analyzeProject(importedDuplicate);
+    expect(importedAnalysis.batchCount).toBe(1);
+    expect(importedAnalysis.fixedCombinations).toHaveLength(0);
+  });
+
+  it("keeps same-name companies with different credit codes as two subjects", () => {
+    const base = createEmptyProject({
+      name: "同名不同码",
+      auditedEntity: "甲方",
+      auditYear: "2024",
+      procurementMatter: "询价",
+      procurementDate: "2024-04-15",
+      now: 100,
+    });
+    const first = {
+      ...activeCompanyWithTwoPhones,
+      id: "entity-a",
+      companyName: "同名有限公司",
+      shortName: "同名A",
+      creditCode: "91110000AAAA00001X",
+    };
+    const second = {
+      ...activeCompanyWithMatchingPhone,
+      id: "entity-b",
+      companyName: "同名有限公司",
+      shortName: "同名B",
+      creditCode: "91110000BBBB00002X",
+    };
+    const record = makeHistoryRecord(compareCompanies([first, second], 4000), 4001);
+    const analysis = analyzeProject(
+      addRecordAsBatch(base, record, { batchName: "同名一批", procurementDate: "2024-04-15", now: 200 }),
+    );
+
+    expect(analysis.uniqueCompanyCount).toBe(2);
+    expect(analysis.supplierFrequency).toHaveLength(2);
+    expect(analysis.supplierFrequency.every((item) => item.companyName === "同名有限公司")).toBe(true);
+    expect(analysis.supplierFrequency.every((item) => item.batches === 1)).toBe(true);
+  });
+
+  it("merges a renamed company with the same credit code and maps a legacy name to the coded subject", () => {
+    const base = createEmptyProject({
+      name: "曾用名同码",
+      auditedEntity: "甲方",
+      auditYear: "2024",
+      procurementMatter: "询价",
+      procurementDate: "2024-04-01",
+      now: 100,
+    });
+    const legacy = {
+      ...activeCompanyWithTwoPhones,
+      id: "entity-a-old",
+      companyName: "旧名有限公司",
+      shortName: "旧名",
+      creditCode: undefined,
+      capturedAt: 1000,
+    };
+    const renamed = {
+      ...activeCompanyWithTwoPhones,
+      id: "entity-a-new",
+      companyName: "新名有限公司",
+      shortName: "新名",
+      creditCode: "91110000SAME0001X",
+      formerNames: ["旧名有限公司"],
+      capturedAt: 2000,
+    };
+    const stable = {
+      ...activeCompanyWithMatchingPhone,
+      id: "entity-b",
+      companyName: "稳定有限公司",
+      shortName: "稳定",
+      creditCode: "91110000STABLE02X",
+      capturedAt: 1500,
+    };
+    const firstRecord = makeHistoryRecord(compareCompanies([legacy, stable], 4100), 4101);
+    const secondRecord = makeHistoryRecord(compareCompanies([renamed, stable], 4200), 4201);
+    let project = addRecordAsBatch(base, firstRecord, {
+      batchName: "四月批次",
+      procurementDate: "2024-04-01",
+      now: 200,
+    });
+    project = addRecordAsBatch(project, secondRecord, {
+      batchName: "五月批次",
+      procurementDate: "2024-05-01",
+      now: 300,
+    });
+    const analysis = analyzeProject(project);
+
+    expect(analysis.batchCount).toBe(2);
+    expect(analysis.uniqueCompanyCount).toBe(2);
+    expect(analysis.fixedCombinations).toHaveLength(1);
+    expect(analysis.fixedCombinations[0].count).toBe(2);
+    expect(analysis.fixedCombinations[0].companyNames).toContain("新名有限公司");
+    expect(analysis.fixedCombinations[0].companyNames).not.toContain("旧名有限公司");
+    expect(analysis.supplierFrequency.find((item) => item.companyName === "新名有限公司")).toMatchObject({
+      batches: 2,
+      records: 2,
+    });
+    expect(analysis.supplierFrequency.some((item) => item.companyName === "旧名有限公司")).toBe(false);
   });
 });

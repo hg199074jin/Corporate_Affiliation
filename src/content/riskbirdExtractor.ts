@@ -56,6 +56,9 @@ export function extractRiskbirdCompany(
   const address = collapseRepeatedAddressPrefix(rawAddress);
   const emails = extractEmails(document, pageText);
   const email = emails[0] ?? null;
+  const rawWebsite =
+    extractByLabels(document, riskbirdLabelKeywords.website) || extractTextValue(pageText, riskbirdLabelKeywords.website);
+  const website = normalizeWebsiteValue(rawWebsite);
   const phoneResult = extractPhones(document);
   const shareholders = extractShareholders(document);
   const executives = extractExecutives(document);
@@ -77,6 +80,7 @@ export function extractRiskbirdCompany(
     phones: phoneResult.phones,
     email,
     emails,
+    website,
     shareholders,
     personnelChanges: personnelChanges.records,
     changeRecords: personnelChanges.changeRecords ?? [],
@@ -657,6 +661,14 @@ function collapseRepeatedAddressPrefix(value: string): string {
   const trimmed = value.trim();
   const matched = trimmed.match(/^(.{4,40}?)\1/);
   return matched ? `${matched[1]}${trimmed.slice(matched[0].length)}` : trimmed;
+}
+
+function normalizeWebsiteValue(value: string): string | null {
+  const cleaned = cleanupFieldValue(value, riskbirdLabelKeywords.website).replace(/^官网\s*[:：]\s*/, "").trim();
+  if (!cleaned || /^(暂无|无|-|—|未披露)$/.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
 }
 
 function extractHeaderTagStatusAttention(document: Document): StatusAttention | null {

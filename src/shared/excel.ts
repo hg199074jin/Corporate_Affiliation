@@ -193,6 +193,9 @@ function buildRawRows(result: ComparisonResult): Array<Record<string, string | n
     所属集团: (company.groupAffiliations ?? []).map((item) => item.groupName).join("、"),
     招投标记录: (company.biddingRecords ?? []).map((item) => `${item.date ?? ""} ${item.title}`).join("；"),
     行政许可: (company.administrativeLicenses ?? []).map((item) => `${item.certificateNo} ${item.name ?? ""}`).join("；"),
+    招聘信息: (company.recruitmentRecords ?? []).map((item) => `${item.publishDate ?? ""} ${item.position} ${item.location ?? ""}`).join("；"),
+    资质证书: (company.qualificationCertificates ?? []).map((item) => `${item.certificateNo} ${item.name ?? ""} ${item.status ?? ""}`).join("；"),
+    官网: company.website ?? "",
     URL: company.sourceUrl,
     采集时间: new Date(company.capturedAt).toISOString(),
   }));

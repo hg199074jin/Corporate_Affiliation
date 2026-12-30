@@ -11,6 +11,7 @@ import {
   analyzeHistoricalAddresses,
   analyzeMultiHopEquityPaths,
   analyzePublicEvents,
+  analyzeSharedWebsite,
   buildPairAssessments,
 } from "./v2Rules";
 import type {
@@ -262,6 +263,9 @@ function comparePair(first: PreparedCompany, second: PreparedCompany): EvidenceI
   for (const draft of [
     ...analyzeEquityAndControl(first.company, second.company),
     ...analyzePublicEvents(first.company, second.company),
+    ...(analyzeSharedWebsite(first.company, second.company)
+      ? [analyzeSharedWebsite(first.company, second.company)!]
+      : []),
     ...analyzeHistoricalAddresses(first.company, second.company),
     ...(analyzeBusinessScope(first.company, second.company) ? [analyzeBusinessScope(first.company, second.company)!] : []),
     ...(analyzeCommonPersonnelTeam(first.company, second.company)

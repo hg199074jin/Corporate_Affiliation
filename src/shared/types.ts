@@ -202,6 +202,7 @@ export interface CompanyCapture {
   phones: string[];
   email: string | null;
   emails: string[];
+  website?: string | null;
   shareholders: string[];
   personnelChanges: PersonnelChangeRecord[];
   changeRecords: ChangeRecord[];
@@ -277,7 +278,8 @@ export type EvidenceKind =
   | "commonLicense"
   | "commonBusinessScope"
   | "commonPersonnelTeam"
-  | "commonRecruitment";
+  | "commonRecruitment"
+  | "commonWebsite";
 
 export interface EvidenceItem {
   id: string;

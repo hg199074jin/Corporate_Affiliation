@@ -411,4 +411,31 @@ describe("v2 equity, control and public event rules", () => {
       compareCompanies([generic, genericOther], 8901).evidence.some((item) => item.kind === "commonRecruitment"),
     ).toBe(false);
   });
+
+  it("flags the same official website domain as a weak B08 clue but ignores platform websites", () => {
+    const first = company("companyA", {
+      companyName: "官网甲公司",
+      website: "https://www.shared-brand.example.cn/about",
+    });
+    const second = company("companyB", {
+      companyName: "官网乙公司",
+      website: "http://shared-brand.example.cn",
+    });
+    const result = compareCompanies([first, second], 9000);
+    const hit = result.evidence.find((item) => item.kind === "commonWebsite");
+
+    expect(hit?.ruleId).toBe("B08");
+    expect(hit?.strength).toBe("suspicious");
+    expect(hit?.matchedValue).toBe("shared-brand.example.cn");
+    expect(hit?.description).toContain("需核实域名备案和实际运营主体");
+
+    const platform = compareCompanies(
+      [
+        company("companyA", { companyName: "平台甲公司", website: "https://weibo.com/company-a" }),
+        company("companyB", { companyName: "平台乙公司", website: "https://weibo.com/company-b" }),
+      ],
+      9001,
+    );
+    expect(platform.evidence.some((item) => item.kind === "commonWebsite")).toBe(false);
+  });
 });

@@ -13,4 +13,5 @@ export const riskbirdLabelKeywords = {
   address: ["注册地址", "住所", "经营场所"],
   phones: ["电话", "联系电话"],
   email: ["邮箱", "电子邮箱"],
+  website: ["官网", "官方网站", "网址"],
 } as const;

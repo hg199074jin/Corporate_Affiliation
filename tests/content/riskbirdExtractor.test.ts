@@ -73,6 +73,7 @@ describe("extractRiskbirdCompany", () => {
         <div class="info-basic-table">
           <div class="info-basic-grow">经营者： 测试经营者</div>
           <div class="info-basic-grow">邮箱： 暂无</div>
+          <div class="info-basic-grow">官网： www.example-shop.cn</div>
         </div>
         <table><tbody>
           <tr><th>注册地址</th><td>河南省开封市金明区河南省开封市金明区杏花营农场农垦路013号复制</td></tr>
@@ -88,6 +89,7 @@ describe("extractRiskbirdCompany", () => {
     expect(capture.legalRepresentative).toBe("测试经营者");
     expect(capture.status).toBe("其他");
     expect(capture.statusAttention).toMatchObject({ kind: "abnormal", label: "经营异常" });
+    expect(capture.website).toBe("www.example-shop.cn");
     expect(capture.address).toBe("河南省开封市金明区杏花营农场农垦路013号");
     expect(capture.emptyFields).toEqual(expect.arrayContaining(["email", "executives"]));
     expect(capture.missingFields).not.toContain("legalRepresentative");

@@ -665,6 +665,69 @@ function buildLicenseSourceRef(company: CompanyCapture, item: AdministrativeLice
   };
 }
 
+const COMMON_WEBSITE_HOSTS = new Set([
+  "qq.com",
+  "wechat.com",
+  "weixin.qq.com",
+  "taobao.com",
+  "tmall.com",
+  "jd.com",
+  "1688.com",
+  "alibaba.com",
+  "douyin.com",
+  "weibo.com",
+  "sohu.com",
+  "sina.com.cn",
+  "163.com",
+  "baidu.com",
+  "google.com",
+  "riskbird.com",
+  "58.com",
+  "ganji.com",
+]);
+
+function normalizeWebsiteHost(value: string | null | undefined): string | null {
+  const raw = (value ?? "").trim();
+  if (!raw || /^(暂无|无|-|—|未披露)$/.test(raw)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (!host || !host.includes(".") || COMMON_WEBSITE_HOSTS.has(host)) {
+      return null;
+    }
+    return host;
+  } catch {
+    return null;
+  }
+}
+
+export function analyzeSharedWebsite(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {
+  const firstHost = normalizeWebsiteHost(first.website);
+  const secondHost = normalizeWebsiteHost(second.website);
+  if (!firstHost || !secondHost || firstHost !== secondHost) {
+    return null;
+  }
+  return {
+    kind: "commonWebsite",
+    strength: "suspicious",
+    riskLevel: "low",
+    fieldLabel: "官网/域名相同（辅助）",
+    matchedValue: firstHost,
+    originalValues: [first.website ?? "", second.website ?? ""],
+    normalizedValues: [firstHost],
+    description: `两家企业页面披露的官网域名一致（${firstHost}）：${first.shortName || first.companyName}「${first.website ?? ""}」/ ${second.shortName || second.companyName}「${second.website ?? ""}」；可能为同一品牌或共同宣传主体，也可能共用建站/代运营服务，需核实域名备案和实际运营主体，不单独推定控制或违法`,
+    ruleId: "B08",
+    riskPriority: "L",
+    identityStatus: "website_domain_exact",
+    evidenceConfidence: "medium",
+    relationType: "same_official_website",
+    asOfPurchaseStatus: "current_only",
+    originalText: `${first.website ?? ""} / ${second.website ?? ""}`,
+  };
+}
+
 export function analyzeBusinessScope(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {
   const firstTokens = scopeTokens(first.businessScope);
   const secondTokens = scopeTokens(second.businessScope);

@@ -148,6 +148,7 @@ describe("V2 audit projects", () => {
       3901,
     );
     const twice = addRecordAsBatch(once, regeneratedRecord, {
+      batchId: once.batches[0].id,
       batchName: "第一次保存",
       procurementDate: "2024-04-15",
       now: 300,
@@ -162,11 +163,19 @@ describe("V2 audit projects", () => {
 
     const importedDuplicate = {
       ...twice,
-      batches: [...twice.batches, { ...twice.batches[0], id: "batch-imported-copy" }],
+      batches: [...twice.batches, { ...twice.batches[0] }],
     };
     const importedAnalysis = analyzeProject(importedDuplicate);
     expect(importedAnalysis.batchCount).toBe(1);
     expect(importedAnalysis.fixedCombinations).toHaveLength(0);
+
+    const sameNameDifferentId = {
+      ...twice,
+      batches: [...twice.batches, { ...twice.batches[0], id: "batch-distinct-same-name" }],
+    };
+    const distinctAnalysis = analyzeProject(sameNameDifferentId);
+    expect(distinctAnalysis.batchCount).toBe(2);
+    expect(distinctAnalysis.suspectedDuplicateBatches).toHaveLength(1);
   });
 
   it("keeps two distinct procurement matters on the same date with the same supplier combination", () => {
@@ -205,6 +214,7 @@ describe("V2 audit projects", () => {
     ]);
 
     const repeatedFirst = addRecordAsBatch(second, record, {
+      batchId: second.batches[0].id,
       batchName: "第一批办公用品",
       procurementDate: "2024-04-15",
       now: 400,

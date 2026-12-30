@@ -232,6 +232,13 @@ function buildCoverageRows(result: ComparisonResult): Array<Record<string, strin
           ? `${status.timeRange.start ?? "?"}至${status.timeRange.end ?? "?"}`
           : "",
         可重试: status.retryable ? "是" : "",
+        重试次数: status.retries ?? "",
+        分页记录: (status.pageStats ?? [])
+          .map(
+            (page) =>
+              `第${page.page}页:原始${page.rawRows}/有效${page.validRows}/唯一${page.uniqueRecords}${page.collectedUnique !== undefined ? `/累计${page.collectedUnique}` : ""}/指纹${page.fingerprint}`,
+          )
+          .join("；"),
         缺失字段: (company.missingFields ?? []).join("、"),
         告警: (company.warnings ?? []).join("；"),
         备注: status.note ?? "",

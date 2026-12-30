@@ -22,6 +22,7 @@ import {
   companyBWithCurrentSupervisor,
   companyBWithUnknownSupervisorStart,
 } from "../fixtures/historicalRoleData";
+import { cancelledPredecessor, successorCompany } from "../fixtures/lifecycleData";
 
 function withChangeCoverage(
   company: CompanyCapture,
@@ -323,5 +324,53 @@ describe("purchase-date evidence evaluation", () => {
 
     expect(overlap?.["采购时点状态"]).toBe("valid");
     expect(String(overlap?.["采购时点说明"])).toContain("采购日2022-06-01");
+  });
+
+  it("does not mark a cancelled predecessor's retained person/phone/beneficiary facts as valid on a same-day or later purchase date", () => {
+    const result = compareCompanies([cancelledPredecessor, successorCompany], 5490);
+    const targets = result.evidence.filter((item) =>
+      ["legalRepresentative", "exactPhone", "commonBeneficialOwner"].includes(item.kind) ||
+      (item.ruleId === "H07" && item.kind === "historicalSequential"),
+    );
+    expect(targets.length).toBeGreaterThanOrEqual(4);
+
+    for (const item of targets) {
+      const sameDay = evaluateEvidenceAtPurchase(
+        item,
+        result.companies,
+        "2026-12-30",
+      );
+      expect(sameDay.status).toBe("sequential");
+      expect(sameDay.note).toContain("注销");
+      expect(sameDay.note).toContain("留存信息");
+
+      const beforeSuccessorEstablished = evaluateEvidenceAtPurchase(
+        item,
+        result.companies,
+        "2018-06-01",
+      );
+      expect(beforeSuccessorEstablished.status).toBe("sequential");
+      expect(beforeSuccessorEstablished.note).toContain("尚未成立");
+
+      expect(evaluateEvidenceAtPurchase(item, result.companies, null).status).toBe("unknown");
+    }
+  });
+
+  it("does not treat revocation as automatic termination like cancellation", () => {
+    const revoked = {
+      ...cancelledPredecessor,
+      status: "吊销",
+      statusAttention: {
+        kind: "revocation" as const,
+        date: "2019-10-15",
+        label: "吊销",
+        rawText: "吊销 2019-10-15",
+      },
+    };
+    const result = compareCompanies([revoked, successorCompany], 5491);
+    const legal = result.evidence.find((item) => item.kind === "legalRepresentative")!;
+
+    expect(result.evidence.some((item) => item.ruleId === "H07")).toBe(false);
+    expect(evaluateEvidenceAtPurchase(legal, result.companies, "2026-12-30").status).not.toBe("sequential");
   });
 });

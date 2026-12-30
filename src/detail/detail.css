@@ -368,3 +368,323 @@ tr:last-child td {
   margin-left: 4px;
   cursor: pointer;
 }
+
+.pair-table {
+  min-width: 860px;
+}
+
+.pair-table td {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.status-attention-list {
+  margin-top: 10px;
+  border: 1px solid #f6c76f;
+  border-radius: 6px;
+  background: #fff7df;
+  padding: 10px 12px;
+  color: #7a4a00;
+  font-size: 12px;
+}
+
+.status-attention-list h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.status-attention-list ul {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}
+
+.evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.evidence-card {
+  border: 1px solid #d9e1ea;
+  border-radius: 6px;
+  padding: 12px;
+  background: #ffffff;
+}
+
+.evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.evidence-head .review-cell {
+  margin-left: auto;
+}
+
+.evidence-line,
+.evidence-description {
+  margin: 6px 0;
+  line-height: 1.55;
+  font-size: 12px;
+  color: #1f2a44;
+}
+
+.source-details,
+.coverage-status,
+.warning-details {
+  margin-top: 6px;
+  border-top: 1px dashed #e1e7ef;
+  padding-top: 6px;
+  font-size: 11px;
+  color: #475467;
+}
+
+.source-details summary,
+.coverage-status summary,
+.warning-details summary {
+  cursor: pointer;
+}
+
+.source-details ul,
+.warning-details ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.5;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.warning-details {
+  width: 100%;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.raw-company-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 12px;
+}
+
+.raw-company {
+  border: 1px solid #d9e1ea;
+  border-radius: 6px;
+  padding: 10px;
+  background: #ffffff;
+}
+
+.raw-company h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.raw-fields {
+  min-width: 0;
+  table-layout: fixed;
+}
+
+.raw-fields th {
+  width: 34%;
+  font-size: 11px;
+  background: #f7f9fc;
+}
+
+.raw-fields td {
+  width: 66%;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.print-footer {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 10mm 14mm;
+    @top-right {
+      content: "企业关联比对明细";
+      font-size: 8pt;
+      color: #666666;
+    }
+    @bottom-center {
+      content: "第 " counter(page) " 页 / 共 " counter(pages) " 页";
+      font-size: 8pt;
+      color: #666666;
+    }
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .detail-shell {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    gap: 8px;
+  }
+
+  .detail-header {
+    display: block;
+  }
+
+  .header-actions,
+  .review-btn,
+  .status {
+    display: none !important;
+  }
+
+  .summary-card,
+  .company-card,
+  .section-block {
+    border: 1px solid #b8c2cc;
+    border-radius: 0;
+    padding: 8px;
+    box-shadow: none;
+    break-inside: avoid;
+  }
+
+  .section-block {
+    break-inside: auto;
+  }
+
+  .section-block > h2 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .summary-text,
+  .conclusion-text,
+  .evidence-line,
+  .evidence-description {
+    font-size: 9pt;
+    line-height: 1.45;
+  }
+
+  .table-wrap {
+    overflow: visible !important;
+    border: none;
+  }
+
+  table {
+    min-width: 0 !important;
+    width: 100% !important;
+    table-layout: fixed;
+    font-size: 8.5pt;
+  }
+
+  th,
+  td {
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    padding: 4px 5px;
+  }
+
+  .pair-table-wrap {
+    break-inside: avoid;
+  }
+
+  .pair-table th:nth-child(1) { width: 15%; }
+  .pair-table th:nth-child(2) { width: 8%; }
+  .pair-table th:nth-child(3) { width: 10%; }
+  .pair-table th:nth-child(4) { width: 25%; }
+  .pair-table th:nth-child(5) { width: 12%; }
+  .pair-table th:nth-child(6) { width: 18%; }
+  .pair-table th:nth-child(7) { width: 12%; }
+
+  .company-list {
+    display: block;
+  }
+
+  .company-card {
+    margin-bottom: 8px;
+  }
+
+  .company-info {
+    grid-template-columns: 1fr 1fr;
+    gap: 3px 8px;
+  }
+
+  .evidence-list {
+    gap: 6px;
+  }
+
+  .evidence-card {
+    border: 1px solid #b8c2cc;
+    border-radius: 0;
+    padding: 6px;
+    break-inside: avoid;
+  }
+
+  .evidence-head .chip {
+    font-size: 8pt;
+  }
+
+  .source-details,
+  .warning-details {
+    border-top: 0;
+    padding-top: 0;
+    font-size: 8pt;
+  }
+
+  .coverage-status {
+    border-top: 0;
+    padding-top: 0;
+    margin-top: 4px;
+    font-size: 8.5pt;
+  }
+
+  .coverage-status ul,
+  .warning-details ul {
+    display: none !important;
+  }
+
+  .raw-company-list {
+    display: block;
+  }
+
+  .raw-company {
+    border: 1px solid #b8c2cc;
+    border-radius: 0;
+    margin-bottom: 8px;
+    padding: 6px;
+    break-inside: avoid;
+  }
+
+  .raw-fields {
+    font-size: 8.5pt;
+  }
+
+  .raw-fields th {
+    font-size: 8.5pt;
+  }
+
+  .raw-fields td {
+    font-size: 8.5pt;
+  }
+
+  .graph-svg {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .graph-legend {
+    font-size: 8.5pt;
+  }
+
+  .print-footer {
+    display: block;
+    margin-top: 10px;
+    text-align: center;
+    font-size: 8pt;
+    color: #555555;
+  }
+}

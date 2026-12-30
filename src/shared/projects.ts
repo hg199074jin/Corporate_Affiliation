@@ -112,7 +112,7 @@ export function createEmptyProject(input: {
 export function addRecordAsBatch(
   project: AuditProject,
   record: HistoryRecord,
-  input: { batchName?: string; procurementDate?: string | null; now?: number } = {},
+  input: { batchId?: string; batchName?: string; procurementDate?: string | null; now?: number } = {},
 ): AuditProject {
   const now = input.now ?? Date.now();
   const exists = project.records.some((item) => item.id === record.id);
@@ -126,7 +126,7 @@ export function addRecordAsBatch(
   const companyIds = companyNames.map((_, index) => record.result.companyIds[index] ?? `company-${index}`);
   const procurementDate = normalizeDate(input.procurementDate) ?? project.procurementDate;
   const batch: ProjectBatch = {
-    id: `batch-${now}-${project.batches.length + 1}`,
+    id: input.batchId?.trim() || `batch-${now}-${project.batches.length + 1}`,
     name: input.batchName?.trim() || `第 ${project.batches.length + 1} 批`,
     procurementDate,
     companyIds,
@@ -135,11 +135,9 @@ export function addRecordAsBatch(
     recordIds: [record.id],
     createdAt: now,
   };
-  const batchKey = batchLogicalKey({ keys: subjectKeys, names: companyNames }, batch);
-  const existingIndex = project.batches.findIndex((item) => {
-    const subjects = resolveBatchSubjects(item, registry, recordsById);
-    return batchLogicalKey(subjects, item) === batchKey;
-  });
+  const existingIndex = input.batchId
+    ? project.batches.findIndex((item) => item.id === input.batchId)
+    : -1;
   if (existingIndex >= 0) {
     const existing = project.batches[existingIndex];
     const updated: ProjectBatch = {
@@ -150,6 +148,7 @@ export function addRecordAsBatch(
       companyNames,
       companySubjectKeys: subjectKeys,
       recordIds: [record.id],
+      createdAt: existing.createdAt,
     };
     return {
       ...project,
@@ -193,17 +192,16 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
   >();
   const registry = buildSubjectRegistry(project.records);
   const recordsById = new Map(project.records.map((item) => [item.id, item]));
-  const seenBatches = new Set<string>();
+  const seenBatchIds = new Set<string>();
   const synchronizedKeys = new Set<string>();
   let uniqueBatchCount = 0;
 
   for (const batch of project.batches) {
     const subjects = resolveBatchSubjects(batch, registry, recordsById);
-    const logicalKey = batchLogicalKey(subjects, batch);
-    if (seenBatches.has(logicalKey)) {
+    if (seenBatchIds.has(batch.id)) {
       continue;
     }
-    seenBatches.add(logicalKey);
+    seenBatchIds.add(batch.id);
     uniqueBatchCount += 1;
     const batchProcurementDate = normalizeDate(batch.procurementDate) ?? normalizeDate(project.procurementDate);
     for (const recordId of new Set(batch.recordIds)) {
@@ -526,17 +524,6 @@ function resolveBatchSubjects(
     }
   }
   return { keys, names };
-}
-
-function batchLogicalKey(subjects: ResolvedBatchSubjects, batch: ProjectBatch): string {
-  const date = normalizeDate(batch.procurementDate);
-  const businessName = (batch.name ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
-  const subjectPart = subjects.keys.length > 0 ? [...subjects.keys].sort().join("|") : "";
-  if (date && subjectPart && businessName) {
-    return `name:${businessName}|date:${date}|subjects:${subjectPart}`;
-  }
-  const recordPart = [...batch.recordIds].sort().join(",");
-  return `name:${businessName}|date:${date ?? "null"}|subjects:${subjectPart}|records:${recordPart}`;
 }
 
 export function classifyTiming(

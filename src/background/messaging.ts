@@ -48,29 +48,6 @@ export async function handleExtensionMessage(message: ExtensionRequest): Promise
       return { type: "detail.open.result", ok: true, data };
     }
 
-    case "export.excel": {
-      const records = await readHistory();
-      const record = records.find((item) => item.id === message.recordId);
-      if (!record) {
-        return { type: "export.excel.result", ok: false, error: "未找到可导出的比对记录" };
-      }
-
-      const [{ buildComparisonWorkbook }, XLSX] = await Promise.all([
-        import("../shared/excel"),
-        import("xlsx"),
-      ]);
-      const workbook = buildComparisonWorkbook(record.result);
-      const base64 = XLSX.write(workbook, { bookType: "xlsx", type: "base64" }) as string;
-      return {
-        type: "export.excel.result",
-        ok: true,
-        data: {
-          filename: `${sanitizeFilename(record.title)}-${record.createdAt}.xlsx`,
-          dataUrl: `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${base64}`,
-        },
-      };
-    }
-
     case "projects.list": {
       return { type: "projects.list.result", ok: true, data: { projects: await readProjects() } };
     }
@@ -194,25 +171,4 @@ function formatTabCommunicationError(error: unknown): CaptureCurrentPageResult {
 
 function assertNever(value: never): never {
   throw new Error(`Unsupported message: ${JSON.stringify(value)}`);
-}
-
-const FALLBACK_FILENAME = "企业关联比对";
-const WINDOWS_RESERVED_NAMES = new Set([
-  "CON", "PRN", "AUX", "NUL",
-  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-]);
-const CONTROL_CHAR_PATTERN = new RegExp("[\\u0000-\\u001F\\u007F]", "g");
-const ILLEGAL_FILENAME_PATTERN = /[\\/:*?"<>|]/g;
-
-function sanitizeFilename(value: string): string {
-  const stripped = value
-    .replace(CONTROL_CHAR_PATTERN, "")
-    .replace(ILLEGAL_FILENAME_PATTERN, "_")
-    .replace(/\.xlsx$/i, "")
-    .replace(/[. ]+$/g, "")
-    .trim()
-    .slice(0, 80);
-  const safe = WINDOWS_RESERVED_NAMES.has(stripped.toUpperCase()) ? `_${stripped}` : stripped;
-  return safe || FALLBACK_FILENAME;
 }

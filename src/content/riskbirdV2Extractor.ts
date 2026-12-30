@@ -825,10 +825,34 @@ function moduleHasExplicitEmpty(container: Element): boolean {
 }
 
 function moduleSignature(container: Element): string {
-  return Array.from(container.querySelectorAll("table tbody tr"))
-    .slice(0, 4)
-    .map((row) => cleanText(row.textContent))
-    .join("||");
+  const rows = Array.from(container.querySelectorAll("table tbody tr"));
+  return `${rows.length}#${rows
+    .map((row) => {
+      const links = Array.from(row.querySelectorAll("a[href]"))
+        .map((anchor) => anchor.getAttribute("href") ?? "")
+        .join(",");
+      return `${cleanText(row.textContent)}::${links}`;
+    })
+    .join("||")}`;
+}
+
+function moduleRawRowCount(container: Element): number {
+  return Array.from(container.querySelectorAll("table tbody tr")).filter(
+    (row) => !row.querySelector(".xs-skeleton") && cleanText(row.textContent).length > 0,
+  ).length;
+}
+
+function hashText(value: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function pageWaitTimeout(waitMs: number): number {
+  return waitMs > 0 ? Math.max(2500, waitMs * 8) : 0;
 }
 
 function findModulePager(container: Element): HTMLElement | null {
@@ -865,6 +889,8 @@ async function waitForModuleReady(
   timeoutMs: number,
 ): Promise<"ready" | "empty" | "timeout" | "restricted"> {
   const deadline = Date.now() + timeoutMs;
+  let stableSignature: string | null = null;
+  let stableSince = 0;
   while (true) {
     if (moduleRestricted(container)) {
       return "restricted";
@@ -872,19 +898,31 @@ async function waitForModuleReady(
     if (!moduleHasSkeleton(container)) {
       const items = extractModuleRows(document, container, key);
       if (items.length > 0) {
-        return "ready";
-      }
-      if (moduleHasExplicitEmpty(container)) {
-        return "empty";
-      }
-      if (expected === null) {
-        return "ready";
+        if (timeoutMs <= 0) {
+          return "ready";
+        }
+        const signature = moduleSignature(container);
+        if (signature === stableSignature && Date.now() - stableSince >= 120) {
+          return "ready";
+        }
+        if (signature !== stableSignature) {
+          stableSignature = signature;
+          stableSince = Date.now();
+        }
+      } else {
+        stableSignature = null;
+        if (moduleHasExplicitEmpty(container)) {
+          return "empty";
+        }
+        if (expected === null && timeoutMs <= 0) {
+          return "ready";
+        }
       }
     }
     if (timeoutMs <= 0 || Date.now() >= deadline) {
       return "timeout";
     }
-    await sleep(120);
+    await sleep(60);
   }
 }
 
@@ -896,13 +934,28 @@ async function waitForModulePage(
   timeoutMs: number,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
+  let stableSignature: string | null = null;
+  let stableSince = 0;
   while (true) {
     const matches =
       getPagerCurrentPage(pager) === expectedPage &&
       !moduleHasSkeleton(container) &&
+      moduleRawRowCount(container) > 0 &&
       moduleSignature(container) !== previousSignature;
     if (matches) {
-      return true;
+      if (timeoutMs <= 0) {
+        return true;
+      }
+      const signature = moduleSignature(container);
+      if (signature === stableSignature && Date.now() - stableSince >= 120) {
+        return true;
+      }
+      if (signature !== stableSignature) {
+        stableSignature = signature;
+        stableSince = Date.now();
+      }
+    } else {
+      stableSignature = null;
     }
     if (timeoutMs <= 0 || Date.now() >= deadline) {
       return false;
@@ -928,7 +981,7 @@ async function clickPagerPage(
   }
   const previousSignature = moduleSignature(container);
   button.click();
-  return waitForModulePage(container, pager, targetPage, previousSignature, waitMs > 0 ? Math.max(1500, waitMs * 6) : 0);
+  return waitForModulePage(container, pager, targetPage, previousSignature, pageWaitTimeout(waitMs));
 }
 
 async function clickNextPage(
@@ -936,15 +989,36 @@ async function clickNextPage(
   pager: HTMLElement,
   currentPage: string,
   waitMs: number,
-): Promise<boolean> {
-  const nextButton = pager.querySelector<HTMLButtonElement>("button.btn-next");
-  if (!nextButton || pagerButtonDisabled(nextButton)) {
-    return false;
-  }
-  const previousSignature = moduleSignature(container);
-  nextButton.click();
+): Promise<{ ok: boolean; retries: number }> {
   const targetPage = String(Number(currentPage) + 1);
-  return waitForModulePage(container, pager, targetPage, previousSignature, waitMs > 0 ? Math.max(1500, waitMs * 6) : 0);
+  const timeout = pageWaitTimeout(waitMs);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const nextButton = pager.querySelector<HTMLButtonElement>("button.btn-next");
+    if (!nextButton || pagerButtonDisabled(nextButton)) {
+      return { ok: false, retries: attempt };
+    }
+    const previousSignature = moduleSignature(container);
+    nextButton.click();
+    let ok = await waitForModulePage(container, pager, targetPage, previousSignature, timeout);
+    if (ok) {
+      return { ok: true, retries: attempt };
+    }
+    if (getPagerCurrentPage(pager) === targetPage) {
+      const targetButton = Array.from(pager.querySelectorAll<HTMLElement>(".el-pager li.number")).find(
+        (item) => cleanText(item.textContent) === targetPage,
+      );
+      if (targetButton) {
+        const staleSignature = moduleSignature(container);
+        targetButton.click();
+        ok = await waitForModulePage(container, pager, targetPage, staleSignature, timeout);
+        if (ok) {
+          return { ok: true, retries: attempt + 1 };
+        }
+      }
+      return { ok: false, retries: attempt + 1 };
+    }
+  }
+  return { ok: false, retries: 2 };
 }
 
 async function restoreModulePage(
@@ -1108,6 +1182,8 @@ async function collectPagedModule(
   const pageLimit = Math.min(totalPages, maxPages);
   let items: unknown[] = [];
   let visitedPages = 0;
+  let retries = 0;
+  const pageStats: NonNullable<ModuleCaptureStatus["pageStats"]> = [];
   if (!failure) {
     for (let page = 1; page <= pageLimit; page += 1) {
       const pageText = String(page);
@@ -1123,11 +1199,22 @@ async function collectPagedModule(
       }
       await expandModuleCells(container, waitMs);
       const pageItems = extractModuleRows(document, container, key);
+      const rawRows = moduleRawRowCount(container);
+      const validRows = pageItems.length;
+      const uniquePageItems = dedupeBy(pageItems, (item) => moduleDedupeKey(key, item));
+      items = dedupeBy([...items, ...pageItems], (item) => moduleDedupeKey(key, item));
+      pageStats.push({
+        page,
+        rawRows,
+        validRows,
+        uniqueRecords: uniquePageItems.length,
+        collectedUnique: items.length,
+        fingerprint: hashText(moduleSignature(container)),
+      });
       if (pageItems.length === 0 && pager) {
         failure = `第${page}页未读取到数据`;
         break;
       }
-      items = dedupeBy([...items, ...pageItems], (item) => moduleDedupeKey(key, item));
       visitedPages += 1;
       if (page < pageLimit && pager) {
         const nextButton = pager.querySelector<HTMLButtonElement>("button.btn-next");
@@ -1136,8 +1223,9 @@ async function collectPagedModule(
           break;
         }
         const advanced = await clickNextPage(container, pager, pageText, waitMs);
-        if (!advanced) {
-          failure = `第${page + 1}页加载超时`;
+        retries += advanced.retries;
+        if (!advanced.ok) {
+          failure = `第${page + 1}页加载超时或数据未刷新`;
           break;
         }
       }
@@ -1161,6 +1249,16 @@ async function collectPagedModule(
   }
   if (expected !== null && items.length < expected) {
     notes.push(`页面显示总数${expected}条，已采${items.length}条`);
+  }
+  if (retries > 0) {
+    notes.push(`分页有限重试${retries}次`);
+  }
+  if (visitedPages > 0) {
+    notes.push(
+      `逐页统计：${pageStats
+        .map((stat) => `第${stat.page}页原始${stat.rawRows}/有效${stat.validRows}/页内唯一${stat.uniqueRecords}/累计唯一${stat.collectedUnique ?? stat.uniqueRecords}/指纹${stat.fingerprint}`)
+        .join("；")}`,
+    );
   }
 
   let state: CaptureState;
@@ -1193,6 +1291,8 @@ async function collectPagedModule(
       timeRange,
       retryable: state === "partial" || state === "timeout" || state === "error",
       note: notes.length > 0 ? notes.join("；") : undefined,
+      retries,
+      pageStats: pageStats.length > 0 ? pageStats : undefined,
     },
   };
 }

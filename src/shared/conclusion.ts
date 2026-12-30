@@ -123,7 +123,7 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
 
   return {
     riskLevel,
-    summary: `${riskLabel}，发现${strongCount}项强关联、${suspiciousCount}项疑似关联、${statusAttentionHits.length}项高关注状态。`,
+    summary: `${riskLabel}，发现${strongCount}项强关联、${suspiciousCount}项疑似关联、${statusAttentionHits.length}项高关注状态（强/疑似为参与评分的独立去重事实；高关注状态及归并/辅助线索独立展示，不参与关联等级）。`,
     conclusion: `本次比对范围为${scope}。${riskLabel}：${matchedFacts}。${coverageNote}建议进一步核查相关企业的实际控制人、联系方式、办公地址、资金往来和交易真实性。`,
     warnings,
   };

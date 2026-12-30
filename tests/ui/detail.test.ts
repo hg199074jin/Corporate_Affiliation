@@ -5,6 +5,7 @@ import { makeHistoryRecord } from "../../src/background/history";
 import { compareCompanies } from "../../src/shared/comparator";
 import { recomputeResultWithReviews } from "../../src/shared/review";
 import {
+  activeCompanyWithMatchingPhone,
   activeCompanyWithTwoPhones,
   cancelledCompanyWithCancellationDate,
 } from "../fixtures/companyData";
@@ -58,11 +59,11 @@ describe("detail page", () => {
     expect(rawTableText).toContain("2024-06-10 财务负责人");
     expect(document.getElementById("company-list")?.textContent).toContain("历史人员变更（1 条）");
 
-    const rawHeaderText = document.getElementById("raw-table")?.closest("table")?.querySelector("thead")?.textContent ?? "";
-    expect(rawHeaderText).toContain("成立日期");
-    expect(rawHeaderText).toContain("注册地址");
-    expect(rawHeaderText).toContain("注销/吊销/异常状态时间");
-    expect(rawHeaderText).toContain("历史人员变更");
+    expect(rawTableText).toContain("成立日期");
+    expect(rawTableText).toContain("注册地址");
+    expect(rawTableText).toContain("注销/吊销/异常状态时间");
+    expect(rawTableText).toContain("历史人员变更");
+    expect(document.querySelector(".raw-fields")).toBeTruthy();
   });
 
   it("sends review.set when excluding evidence and rerenders the excluded row", async () => {
@@ -114,5 +115,47 @@ describe("detail page", () => {
       expect(document.getElementById("detail-status")?.textContent).toContain("已排除该证据并重算风险"),
     );
     expect(document.querySelectorAll(".row-excluded").length).toBeGreaterThan(0);
+  });
+
+  it("renders pair conclusions, folds coverage warnings, and shows source/rule metadata on evidence cards", async () => {
+    const companyWithCoverageGap = {
+      ...cancelledCompanyWithCancellationDate,
+      moduleStatus: {
+        biddingRecords: {
+          state: "partial" as const,
+          expected: 34,
+          collected: 20,
+          pages: 4,
+          visitedPages: 4,
+          retryable: true,
+        },
+      },
+      warnings: ["招投标采集不完整：已采20/34条；未取得部分不等于0条，不能据此排除关联"],
+    };
+    const result = compareCompanies(
+      [activeCompanyWithTwoPhones, activeCompanyWithMatchingPhone, companyWithCoverageGap],
+      5300,
+    );
+    const record = makeHistoryRecord(result, 5400);
+    const sendMessage = vi.fn().mockResolvedValue({
+      type: "history.get.result",
+      ok: true,
+      data: { record },
+    });
+    Object.assign(chrome, { runtime: { sendMessage } });
+
+    await import("../../src/detail/detail");
+    await vi.waitFor(() => expect(document.getElementById("detail-status")?.textContent).toBe("明细页已加载"));
+
+    expect(document.querySelectorAll(".pair-table tbody tr")).toHaveLength(3);
+    const pairText = document.getElementById("pair-summary")?.textContent ?? "";
+    expect(pairText).toContain("采集覆盖");
+    expect(pairText).toContain("采购时点");
+    expect(pairText).toContain("企业状态高关注（独立提示，不参与关联评分）");
+    expect(document.querySelectorAll(".evidence-card")).toHaveLength(result.evidence.length);
+    expect(document.querySelector(".source-details")?.textContent).toContain("采集时间：");
+    expect(document.querySelector(".evidence-card")?.textContent).toContain("规则：");
+    expect(document.querySelectorAll(".raw-fields")).toHaveLength(3);
+    expect(document.querySelectorAll(".warning-details")).toHaveLength(1);
   });
 });

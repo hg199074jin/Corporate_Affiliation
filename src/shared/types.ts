@@ -188,6 +188,15 @@ export interface ModuleCaptureStatus {
   timeRange?: { start: string | null; end: string | null } | null;
   retryable?: boolean;
   note?: string;
+  retries?: number;
+  pageStats?: Array<{
+    page: number;
+    rawRows: number;
+    validRows: number;
+    uniqueRecords: number;
+    collectedUnique?: number;
+    fingerprint: string;
+  }>;
 }
 
 export interface CompanyCapture {
@@ -433,13 +442,6 @@ export interface DetailOpenMessage {
 
 export type DetailOpenResult = MessageResponse<"detail.open.result", { url: string }>;
 
-export interface ExportExcelMessage {
-  type: "export.excel";
-  recordId: string;
-}
-
-export type ExportExcelResult = MessageResponse<"export.excel.result", { filename: string; dataUrl: string }>;
-
 export interface ReviewSetMessage {
   type: "review.set";
   recordId: string;
@@ -487,8 +489,6 @@ export type ExtensionMessage =
   | HistoryGetResult
   | DetailOpenMessage
   | DetailOpenResult
-  | ExportExcelMessage
-  | ExportExcelResult
   | ProjectsListMessage
   | ProjectsListResult
   | ProjectSaveMessage
@@ -507,7 +507,6 @@ export type ExtensionRequest =
   | HistoryListMessage
   | HistoryGetMessage
   | DetailOpenMessage
-  | ExportExcelMessage
   | ProjectsListMessage
   | ProjectSaveMessage
   | ProjectDeleteMessage
@@ -522,7 +521,6 @@ export type ExtensionResult =
   | HistoryListResult
   | HistoryGetResult
   | DetailOpenResult
-  | ExportExcelResult
   | ProjectsListResult
   | ProjectSaveResult
   | ProjectDeleteResult

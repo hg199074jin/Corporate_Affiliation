@@ -42,6 +42,30 @@ function capturedOn(company: CompanyCapture): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
 }
 
+function lifecycleBlockAtPurchase(
+  company: CompanyCapture,
+  purchaseDate: string,
+): { blocked: boolean; note: string } {
+  const established = normalizeIsoDate(company.establishmentDate);
+  if (established && purchaseDate < established) {
+    return {
+      blocked: true,
+      note: `${company.companyName}成立于${established}，采购日${purchaseDate}尚未成立`,
+    };
+  }
+  const cancellation =
+    company.statusAttention?.kind === "cancellation" && company.statusAttention.date
+      ? normalizeIsoDate(company.statusAttention.date)
+      : null;
+  if (cancellation && purchaseDate >= cancellation) {
+    return {
+      blocked: true,
+      note: `${company.companyName}已于${cancellation}注销，页面字段属于注销前留存信息，不能作为采购日${purchaseDate}当前有效事实`,
+    };
+  }
+  return { blocked: false, note: "" };
+}
+
 function evaluatePeriodAtPurchase(
   period: { start: string | null; end: string | null },
   purchaseDate: string,
@@ -202,6 +226,17 @@ export function evaluateEvidenceAtPurchase(
     captureDates.length === completeCompanies.length &&
     captureDates.every((date) => date !== null) &&
     captureDates.every((date) => date === purchaseDate);
+
+  const lifecycleBlocks = completeCompanies
+    .map((company) => lifecycleBlockAtPurchase(company, purchaseDate))
+    .filter((item) => item.blocked);
+  if (lifecycleBlocks.length > 0) {
+    return {
+      status: "sequential",
+      note: `${lifecycleBlocks.map((item) => item.note).join("；")}；注销主体留存信息与新设主体重合仅作历史承接线索，不认定为采购日当前有效任职、联系电话或共同控制`,
+      effectivePeriod: evidence.effectivePeriod ?? null,
+    };
+  }
 
   if (ROLE_BASED_KINDS.has(evidence.kind)) {
     let evaluation = evaluateRoleEvidence(evidence, completeCompanies, purchaseDate);

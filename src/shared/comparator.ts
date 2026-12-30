@@ -296,7 +296,142 @@ function comparePair(first: PreparedCompany, second: PreparedCompany): EvidenceI
     );
   }
 
+  applyLifecycleSuccessionContext(first.company, second.company, evidence);
+
   return evidence;
+}
+
+function applyLifecycleSuccessionContext(
+  first: CompanyCapture,
+  second: CompanyCapture,
+  evidence: EvidenceItem[],
+): void {
+  const succession = describeLifecycleSuccession(first, second);
+  if (!succession) {
+    return;
+  }
+  const { ended, created, cancellationDate, establishmentDate } = succession;
+  const endedName = getCompanyDisplayName(ended);
+  const createdName = getCompanyDisplayName(created);
+  const lifecycle = `${endedName}已于${cancellationDate}注销，${createdName}成立于${establishmentDate}，两主体存续期不重叠`;
+  const successionNote =
+    "注销主体留存信息与新设主体重合，可能存在业务/人员承接线索，需核实，不认定实际承接、同一控制或串标";
+  const relatedKinds = new Set<EvidenceKind>([
+    "legalRepresentative",
+    "samePersonName",
+    "exactPhone",
+    "phoneTail",
+    "exactEmail",
+    "emailDomain",
+    "commonController",
+    "commonBeneficialOwner",
+    "commonControl",
+    "commonPartner",
+    "commonCorporateShareholder",
+  ]);
+  for (const item of evidence) {
+    if (!relatedKinds.has(item.kind)) {
+      continue;
+    }
+    if (item.kind === "legalRepresentative") {
+      item.description = `注销主体${endedName}注销前留存的法定代表人姓名${item.matchedValue}与新设主体${createdName}页面登记法定代表人一致；${lifecycle}，不构成同期任职；${successionNote}`;
+    } else if (item.kind === "samePersonName") {
+      item.description = `注销主体${endedName}注销前留存的人员/股东信息与新设主体${createdName}出现相同姓名${item.matchedValue}；${lifecycle}，不构成同期任职；${successionNote}`;
+    } else if (item.kind === "exactPhone" || item.kind === "phoneTail") {
+      item.description = `注销主体${endedName}注销前留存联系电话与新设主体${createdName}联系电话重合（${item.matchedValue}）；${lifecycle}，不能视为采购日或当前仍有效的共用联系电话；${successionNote}`;
+    } else if (item.kind === "exactEmail" || item.kind === "emailDomain") {
+      item.description = `注销主体${endedName}注销前留存邮箱信息与新设主体${createdName}邮箱信息重合（${item.matchedValue}）；${lifecycle}，不能视为当前仍有效的共用邮箱；${successionNote}`;
+    } else {
+      item.description = `${item.description}；${lifecycle}，注销主体留存控制/受益信息与新设主体重合，不构成同期共同控制；${successionNote}`;
+    }
+  }
+
+  const existingH07 = new Set(
+    evidence.filter((item) => item.ruleId === "H07").map((item) => normalizePersonName(item.matchedValue)),
+  );
+  for (const [personKey, displayName] of sharedLifecycleNames(ended, created)) {
+    if (existingH07.has(personKey)) {
+      continue;
+    }
+    existingH07.add(personKey);
+    evidence.push(
+      makeEvidence({
+        kind: "historicalSequential",
+        strength: "suspicious",
+        riskLevel: "low",
+        companies: [first, second],
+        fieldLabel: "注销后新设承接线索（待核实）",
+        matchedValue: displayName,
+        originalValues: [`${endedName}（注销前留存）`, `${createdName}（新设后登记）`],
+        normalizedValues: [personKey],
+        description: `注销主体${endedName}留存信息与新设主体${createdName}重合：出现相同人员/受益所有人/关联主体名称「${displayName}」；${lifecycle}，不构成同期任职或共同控制。可能存在业务/人员承接线索，需核实，不认定实际承接、同一控制或串标`,
+        ruleId: "H07",
+        riskPriority: "M",
+        evidenceConfidence: "low",
+        relationType: "post_cancellation_succession_clue",
+        asOfPurchaseStatus: "unknown",
+        originalText: `${endedName}（注销前留存） / ${createdName}（新设）: ${displayName}`,
+      }),
+    );
+  }
+}
+
+function describeLifecycleSuccession(
+  first: CompanyCapture,
+  second: CompanyCapture,
+):
+  | { ended: CompanyCapture; created: CompanyCapture; cancellationDate: string; establishmentDate: string }
+  | null {
+  for (const pair of [
+    { ended: first, created: second },
+    { ended: second, created: first },
+  ]) {
+    const attention = pair.ended.statusAttention;
+    if (
+      attention?.kind === "cancellation" &&
+      attention.date &&
+      pair.created.establishmentDate &&
+      pair.created.establishmentDate > attention.date
+    ) {
+      return {
+        ended: pair.ended,
+        created: pair.created,
+        cancellationDate: attention.date,
+        establishmentDate: pair.created.establishmentDate,
+      };
+    }
+  }
+  return null;
+}
+
+function sharedLifecycleNames(
+  ended: CompanyCapture,
+  created: CompanyCapture,
+): Array<[string, string]> {
+  const collect = (company: CompanyCapture): Map<string, string> => {
+    const map = new Map<string, string>();
+    const add = (name: string | null | undefined): void => {
+      const raw = (name ?? "").trim();
+      const key = normalizePersonName(raw);
+      if (key && raw && !map.has(key)) {
+        map.set(key, raw);
+      }
+    };
+    add(company.legalRepresentative);
+    for (const person of company.executives ?? []) add(person.name);
+    for (const name of company.shareholders ?? []) add(name);
+    for (const controller of company.actualControllers ?? []) add(controller.name);
+    for (const owner of company.beneficialOwners ?? []) add(owner.name);
+    for (const owner of company.beneficialShareholders ?? []) add(owner.name);
+    for (const partner of company.partners ?? []) add(partner.name);
+    for (const branch of company.branches ?? []) add(branch.manager);
+    return map;
+  };
+  const endedNames = collect(ended);
+  const createdNames = collect(created);
+  return Array.from(endedNames.entries())
+    .filter(([key]) => createdNames.has(key))
+    .map(([key, display]) => [key, display] as [string, string]);
 }
 
 interface RoleOverlapResult {

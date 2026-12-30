@@ -39,7 +39,7 @@
 | H04 | 原股东退出/加入/互换/共同历史股东 | extractor 解析股东出资变更 `shareholderChanges`，roleTimeline 重建股东区间并与同名/同期逻辑联动；roleTimeline 单测 | 🟡 退出/加入区间已测；互换/复杂出资文本未全覆盖 |
 | H05 | 采购日前 1/3/6 月关键变更时间窗 | projects.ts classifyTiming/analyzeProject timingFacts；projects.test | 🟡 仅人员/住所 retained 变更；股东/控制等未覆盖 |
 | H06 | 采购后恢复/多企业同步变更 | projects.analyzeProject.synchronizedChanges：按 USCC 主体键识别同批次不同企业 31 天内同类变更事实，重复导入/保存逻辑批次先去重；未实现“恢复原状”判定 | 🟡 |
-| H07 | 原企业注销后人员新设/转移/曾用名追踪 | 当注销/吊销日期早于对方成立日期且同一人历史非同期时，historicalSequential 描述追加原企业退出/新设承接线索并标 ruleId=H07；曾用名自动追踪未做、需人工核实 | 🟡 |
+| H07 | 原企业注销后人员新设/转移/曾用名追踪 | 注销日期早于新设主体成立日时，角色区间截止注销日，保留强姓名/电话/受益所有人线索但改述为注销前留存/存续期不重叠/可能承接需核实，不认定承接或同一控制；即使当前同名已匹配也补H07 historicalSequential线索；吊销不自动推定终止；曾用名自动追踪未做 | 🟡 |
 | H08 | 采购日回溯：标注当日有效/非同期/仅当前/未知 | purchaseTiming.evaluateEvidenceAtPurchase：按证据类型、roleTimeline区间、采集日与采购日输出 valid/possible/sequential/current_only/unknown；缺主体unknown、历史先于同日快照、未来日不无限延伸、不完整变更历史降低确定性；项目 purchaseFindings/Excel说明；真实项目数据/旧记录残余待最终验收 | 🟡 工程实现已测，实务数据终端验收未完成 |
 | Y01 | 主页电话覆盖优先，按需年报历史值 | 默认采主页电话；年报按需未实现；年报链接元数据已采 | 🟡 |
 | Y02 | 主页邮箱覆盖优先，按需年报历史值 | 同上 | 🟡 |

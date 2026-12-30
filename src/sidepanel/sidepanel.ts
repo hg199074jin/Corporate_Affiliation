@@ -1,5 +1,6 @@
 import "./sidepanel.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
+import { buildExcelDownload } from "../shared/excelDownload";
 import { formatModuleCoverage, isCoverageGap } from "../shared/coverage";
 import { emptyToNull, escapeHtml, formatFieldLabel, formatTime, getEmails, splitList } from "../shared/format";
 import { findStatusAttentionMatch, RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
@@ -21,7 +22,6 @@ import type {
   ComparisonResult,
   DetailOpenResult,
   EvidenceItem,
-  ExportExcelResult,
   HistoryRecord,
   ProjectsListResult,
   ProjectSaveResult,
@@ -43,6 +43,7 @@ const state: SidePanelViewState = {
 };
 
 let currentProject: AuditProject | null = null;
+let selectedBatchId = "";
 
 const elements = {
   statusText: getElement<HTMLParagraphElement>("status-text"),
@@ -86,6 +87,7 @@ const elements = {
   projectExport: getElement<HTMLButtonElement>("project-export"),
   projectImport: getElement<HTMLInputElement>("project-import"),
   projectSelect: getElement<HTMLSelectElement>("project-select"),
+  projectBatchTarget: getElement<HTMLSelectElement>("project-batch-target"),
   projectAnalysis: getElement<HTMLDivElement>("project-analysis"),
 };
 
@@ -109,8 +111,12 @@ elements.projectImport.addEventListener("change", () => {
 });
 elements.projectSelect.addEventListener("change", () => {
   currentProject = state.projects.find((project) => project.id === elements.projectSelect.value) ?? null;
+  selectedBatchId = "";
   fillProjectForm(currentProject);
   renderProjectPanel();
+});
+elements.projectBatchTarget.addEventListener("change", () => {
+  selectedBatchId = elements.projectBatchTarget.value;
 });
 
 void bootstrap();
@@ -205,16 +211,13 @@ async function exportExcel(): Promise<void> {
     throw new Error("请先生成比对结果");
   }
 
-  const response = await sendMessage<ExportExcelResult>({ type: "export.excel", recordId: record.id });
-  if (!response.ok) {
-    throw new Error(response.error);
-  }
+  const download = await buildExcelDownload(record.result, record.title, record.createdAt);
 
   const link = document.createElement("a");
-  link.href = response.data.dataUrl;
-  link.download = response.data.filename;
+  link.href = download.dataUrl;
+  link.download = download.filename;
   link.click();
-  setStatus(`已导出：${response.data.filename}`);
+  setStatus(`已导出：${download.filename}`);
 }
 
 function render(): void {
@@ -543,9 +546,21 @@ function renderProjectPanel(): void {
   }
   elements.projectSelect.innerHTML = options.join("");
   if (!currentProject) {
+    selectedBatchId = "";
+    elements.projectBatchTarget.innerHTML = '<option value="">新增批次（不覆盖已有批次）</option>';
     elements.projectAnalysis.textContent = "尚未选择项目；填写项目信息后点击「保存到项目/新增批次」可创建并保存当前比对快照。";
     return;
   }
+  if (selectedBatchId && !currentProject.batches.some((batch) => batch.id === selectedBatchId)) {
+    selectedBatchId = "";
+  }
+  const batchOptions = ['<option value="">新增批次（不覆盖已有批次）</option>'];
+  for (const batch of currentProject.batches) {
+    batchOptions.push(
+      `<option value="${escapeHtml(batch.id)}"${selectedBatchId === batch.id ? " selected" : ""}>更新批次：${escapeHtml(batch.name)}${batch.procurementDate ? `（${escapeHtml(batch.procurementDate)}）` : ""}</option>`,
+    );
+  }
+  elements.projectBatchTarget.innerHTML = batchOptions.join("");
   const analysis = analyzeProject(currentProject);
   const purchaseCounts = analysis.purchaseStatusCounts;
   elements.projectAnalysis.textContent = `当前项目「${currentProject.name}」：${analysis.batchCount} 个批次、${analysis.uniqueCompanyCount} 家供应商；跨批次重复供应商 ${analysis.repeatedRecords.length} 家；重复供应商组合 ${analysis.fixedCombinations.length} 组（≥3 次提示 ${analysis.fixedCombinationAlerts.length} 组）；同日同组合疑似重复 ${analysis.suspectedDuplicateBatches.length} 组；企业同步变更 ${analysis.synchronizedChanges.length} 组；采购前后 6 个月内变更事实 ${analysis.timingFacts.length} 条；采购时点证据：有效 ${purchaseCounts.valid}、可能 ${purchaseCounts.possible}、非同期 ${purchaseCounts.sequential}、仅当前 ${purchaseCounts.current_only}、待核实 ${purchaseCounts.unknown}；人工排除 ${analysis.exclusionCount} 条。`;
@@ -576,7 +591,9 @@ async function saveProjectBatch(): Promise<void> {
     procurementDate: emptyToNull(elements.procurementDate.value),
     updatedAt: now,
   };
+  const requestedBatchId = selectedBatchId || undefined;
   const next = addRecordAsBatch(withMeta, record, {
+    batchId: requestedBatchId,
     batchName: elements.procurementMatter.value.trim() || "当前比对批次",
     procurementDate: emptyToNull(elements.procurementDate.value),
     now,
@@ -587,7 +604,10 @@ async function saveProjectBatch(): Promise<void> {
   }
   state.projects = response.data.projects;
   currentProject = next;
+  const savedBatch = next.batches.find((batch) => batch.id === requestedBatchId) ?? next.batches[next.batches.length - 1];
+  selectedBatchId = savedBatch?.id ?? "";
   fillProjectForm(next);
+  renderProjectPanel();
   setStatus(`已保存项目「${next.name}」及当前比对批次`);
 }
 
@@ -615,7 +635,9 @@ async function importProjectFile(): Promise<void> {
   }
   state.projects = response.data.projects;
   currentProject = project;
+  selectedBatchId = "";
   fillProjectForm(project);
+  renderProjectPanel();
   elements.projectImport.value = "";
   setStatus(`已导入项目「${project.name}」`);
 }

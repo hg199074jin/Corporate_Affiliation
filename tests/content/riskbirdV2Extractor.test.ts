@@ -47,6 +47,7 @@ function createPagedBranchesDocument(total: number): Document {
     { url: "https://www.riskbird.com/ent/test.html?entid=test" },
   );
   const document = dom.window.document;
+  dom.window.scrollTo = (() => undefined) as typeof dom.window.scrollTo;
   const tbody = document.querySelector("tbody")!;
   const pager = document.querySelector<HTMLElement>(".xs-pagination-wrap.ent-pagination")!;
   let currentPage = 1;
@@ -83,6 +84,69 @@ function createPagedBranchesDocument(total: number): Document {
     }
   });
   render();
+  return document;
+}
+
+function createRacePagerDocument(updateAfterMs: number | null): Document {
+  const pageRows = (page: number): string =>
+    Array.from({ length: 5 }, (_, index) => {
+      const number = (page - 1) * 5 + index + 1;
+      return `<tr><td>${number}</td><td>分支机构${number}有限公司</td><td>负责人${number}</td><td>2020-01-0${page}</td><td>在营</td></tr>`;
+    }).join("");
+  const dom = new JSDOM(
+    `
+    <div class="info-tabs-menu-column-item">分支机构 10</div>
+    <div class="info-tabs-menu-column-item disabled">股东信息 0</div>
+    <div class="info-tabs-menu-column-item disabled">实际控制人 0</div>
+    <div class="info-tabs-menu-column-item disabled">受益所有人 0</div>
+    <div class="info-tabs-menu-column-item disabled">受益股东 0</div>
+    <div class="info-tabs-menu-column-item disabled">高级职员 0</div>
+    <div class="info-tabs-menu-column-item disabled">对外投资 0</div>
+    <div class="info-tabs-menu-column-item disabled">所属集团 0</div>
+    <div class="xs-data-module-box">
+      <div class="xs-data-module-header-title">分支机构</div>
+      <table>
+        <thead><tr><th>序号</th><th>分支机构名称</th><th>负责人</th><th>成立日期</th><th>状态</th></tr></thead>
+        <tbody>${pageRows(1)}</tbody>
+      </table>
+      <div class="xs-pagination-wrap ent-pagination" current-page="1">
+        <div class="el-pagination is-background ent-pagination">
+          <button type="button" class="btn-prev" disabled aria-disabled="true">上一页</button>
+          <ul class="el-pager"><li class="number is-active">1</li><li class="number">2</li></ul>
+          <button type="button" class="btn-next" aria-disabled="false">下一页</button>
+        </div>
+      </div>
+    </div>
+    `,
+    { url: "https://www.riskbird.com/ent/race.html?entid=race" },
+  );
+  const document = dom.window.document;
+  dom.window.scrollTo = (() => undefined) as typeof dom.window.scrollTo;
+  const tbody = document.querySelector("tbody")!;
+  const pager = document.querySelector<HTMLElement>(".xs-pagination-wrap.ent-pagination")!;
+  let current = 1;
+  pager.querySelector<HTMLButtonElement>(".btn-next")!.addEventListener("click", () => {
+    if (current !== 1) return;
+    current = 2;
+    pager.setAttribute("current-page", "2");
+    pager.querySelectorAll<HTMLElement>(".el-pager li.number").forEach((item, index) => {
+      item.classList.toggle("is-active", index === 1);
+    });
+    if (updateAfterMs !== null) {
+      setTimeout(() => {
+        if (current === 2) tbody.innerHTML = pageRows(2);
+      }, updateAfterMs);
+    }
+  });
+  pager.querySelector<HTMLButtonElement>(".btn-prev")!.addEventListener("click", () => {
+    if (current !== 2) return;
+    current = 1;
+    pager.setAttribute("current-page", "1");
+    pager.querySelectorAll<HTMLElement>(".el-pager li.number").forEach((item, index) => {
+      item.classList.toggle("is-active", index === 0);
+    });
+    tbody.innerHTML = pageRows(1);
+  });
   return document;
 }
 
@@ -686,5 +750,54 @@ describe("Riskbird pagination and capture coverage", () => {
     });
     expect(result.warnings).toEqual([]);
     expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
+  });
+
+  it("waits through a page-number-first/data-lags transition and records per-page stats/fingerprints", async () => {
+    const document = createRacePagerDocument(260);
+
+    const result = await collectRiskbirdBasicPagedModules(document, 20);
+    const status = result.fields.moduleStatus?.branches;
+
+    expect(result.fields.branches).toHaveLength(10);
+    expect(status).toMatchObject({
+      state: "loaded",
+      expected: 10,
+      collected: 10,
+      pages: 2,
+      visitedPages: 2,
+      retries: 0,
+    });
+    expect(status?.pageStats).toHaveLength(2);
+    expect(status?.pageStats?.[0]).toMatchObject({ page: 1, rawRows: 5, validRows: 5, uniqueRecords: 5 });
+    expect(status?.pageStats?.[1]).toMatchObject({
+      page: 2,
+      rawRows: 5,
+      validRows: 5,
+      uniqueRecords: 5,
+      collectedUnique: 10,
+    });
+    expect(status?.pageStats?.[0].fingerprint).not.toBe(status?.pageStats?.[1].fingerprint);
+    expect(status?.note).toContain("逐页统计");
+  });
+
+  it("does not accept stale duplicate rows as a new page; marks partial and records limited retries", async () => {
+    const document = createRacePagerDocument(null);
+
+    const result = await collectRiskbirdBasicPagedModules(document, 0);
+    const status = result.fields.moduleStatus?.branches;
+
+    expect(result.fields.branches).toHaveLength(5);
+    expect(status).toMatchObject({
+      state: "partial",
+      expected: 10,
+      collected: 5,
+      pages: 2,
+      visitedPages: 1,
+      retries: 1,
+      retryable: true,
+    });
+    expect(status?.pageStats).toHaveLength(1);
+    expect(status?.note).toContain("数据未刷新");
+    expect(status?.note).toContain("有限重试1次");
   });
 });

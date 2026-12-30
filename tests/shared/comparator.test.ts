@@ -12,6 +12,7 @@ import {
   companyBWithLateSupervisor,
   companyBWithUnknownSupervisorStart,
 } from "../fixtures/historicalRoleData";
+import { cancelledPredecessor, successorCompany } from "../fixtures/lifecycleData";
 
 function company(overrides: Partial<CompanyCapture>): CompanyCapture {
   const capture = {
@@ -361,5 +362,36 @@ describe("compareCompanies", () => {
     expect(managerHit?.description).toContain("执行董事");
     expect(partnerHit?.description).toContain("普通合伙人");
     expect(partnerHit?.description).toContain("股东");
+  });
+
+  it("keeps strong retained-field matches for a cancelled predecessor and later successor while adding cautious H07 context", () => {
+    const result = compareCompanies([cancelledPredecessor, successorCompany], 9003);
+    const legal = result.evidence.find((item) => item.kind === "legalRepresentative");
+    const phone = result.evidence.find((item) => item.kind === "exactPhone");
+    const beneficial = result.evidence.find((item) => item.kind === "commonBeneficialOwner");
+    const h07 = result.evidence.find((item) => item.ruleId === "H07" && item.kind === "historicalSequential");
+
+    expect(legal?.strength).toBe("strong");
+    expect(legal?.description).toContain("注销前留存");
+    expect(legal?.description).toContain("存续期不重叠");
+    expect(legal?.description).toContain("可能存在业务/人员承接线索，需核实");
+    expect(legal?.description).toContain("不认定实际承接、同一控制或串标");
+    expect(legal?.description).not.toContain("两家企业法定代表人一致");
+
+    expect(phone?.strength).toBe("strong");
+    expect(phone?.description).toContain("注销前留存联系电话");
+    expect(phone?.description).toContain("不能视为采购日或当前仍有效的共用联系电话");
+    expect(phone?.description).toContain("可能存在业务/人员承接线索，需核实");
+
+    expect(beneficial?.description).toContain("不构成同期共同控制");
+    expect(beneficial?.description).toContain("不认定实际承接、同一控制或串标");
+
+    expect(h07).toBeDefined();
+    expect(h07?.matchedValue).toBe("甲某");
+    expect(h07?.description).toContain("2019-10-15注销");
+    expect(h07?.description).toContain("成立于2020-03-10");
+    expect(h07?.description).toContain("可能存在业务/人员承接线索，需核实");
+    expect(h07?.description).toContain("不认定实际承接、同一控制或串标");
+    expect(h07?.relationType).toBe("post_cancellation_succession_clue");
   });
 });

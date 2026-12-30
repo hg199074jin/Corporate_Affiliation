@@ -35,3 +35,16 @@
 - 在 S1 页注入当前分支 `collectRiskbirdBusinessInfo`，脚本自动切到「经营信息」并分段滚动触发懒加载：成功读取招投标 10 条、年报链接 8 条；随后恢复「基本信息」原页签与原滚动位置。
 - 该次采样行政许可、客户表仍停留骨架屏，等待窗口超时后保留已取得的招投标/年报数据并给出 warning「经营信息页签数据未返回或仍在加载…可能不完整」；不把空表当作 0 条，也不宣称三表全部成功。修正了此前不滚动导致招投标也取不到的缺陷。
 - 说明：真实站点接口存在波动；同一账号不同时间返回速度不同，后续仍需在最终验收中再次实采确认。
+
+## 分页与采集覆盖状态真实探测（2026-12-30）
+
+- 样本：本机已登录免费风鸟 S2 大型上市制造企业页（仅记录脱敏聚合，企业名称/信用代码/明细记录不写入公开仓库）。
+- 结构核验：模块容器 `.xs-data-module-box` 内 `.xs-pagination-wrap.ent-pagination[current-page]`；分支模块显示 93 条、页码 `1..6,10`，点击 `button.btn-next` 后 `current-page=2` 且表格首行变为第 11 条，点击上一页恢复第 1 页；招投标模块显示 179 条、末页 18；`行政许可 999+` 无法取得精确总数。
+- 新采集器实测：`activateRiskbirdBasicTab` + `collectRiskbirdBasicPagedModules(document,120,{maxPages:20})`（2026-12-30，本机免费页面）：
+  - 分支机构：`state=partial, expected=93, collected=80, pages=10, visitedPages=10, timeRange=2002-01-09~2012-11-20, retryable=true`，warning 提示已采80/93、存在缺口、不能据此排除关联；
+  - 实际控制人：`state=loaded, expected=null, collected=3`；受益所有人：loaded 1；受益股东：loaded 9/9；所属集团：loaded 1/1（菜单未给实际控制人/受益所有人精确总数）；
+  - 股东信息：菜单显示 10，模块仍处骨架屏，记录 `timeout expected=10 collected=0`；
+  - 高级职员/企业高管：基本信息高级职员及上市信息企业高管在本次探测仍为骨架屏，合并状态记录 `timeout expected=22 collected=0`，note 说明名单不完整、P04 不按完整名单计算；
+  - 对外投资：页面菜单显示 85，模块仍处骨架屏，记录 `timeout expected=85 collected=0`；
+  - 以上超时均未写成 `empty`/0 条，覆盖状态已进入采集结果与界面/Excel 导出字段。
+- 该次真实站点接口存在明显波动；此前独立探针也曾出现部分模块长时间不返回。因此 `timeout/partial` 属真实残余限制，最终实务验收前需再次复采并记录。

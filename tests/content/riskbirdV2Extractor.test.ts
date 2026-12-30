@@ -1,6 +1,83 @@
 import { JSDOM } from "jsdom";
 import { vi } from "vitest";
-import { activateRiskbirdBasicTab, collectRiskbirdBusinessInfo, extractRiskbirdV2Fields } from "../../src/content/riskbirdV2Extractor";
+import {
+  activateRiskbirdBasicTab,
+  collectRiskbirdBasicPagedModules,
+  collectRiskbirdBusinessInfo,
+  extractRiskbirdV2Fields,
+  readRiskbirdMenuCounts,
+} from "../../src/content/riskbirdV2Extractor";
+
+function createPagedBranchesDocument(total: number): Document {
+  const pageSize = 10;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const rows = Array.from({ length: total }, (_, index) => ({
+    name: `分支机构${index + 1}有限公司`,
+    manager: `负责人${index + 1}`,
+    date: `2020-01-${String(index + 1).padStart(2, "0")}`,
+    status: "在营",
+  }));
+  const dom = new JSDOM(
+    `
+    <div class="info-tabs-menu-column-item">分支机构 ${total}</div>
+    <div class="xs-data-module-box">
+      <div class="xs-data-module-header-title">分支机构</div>
+      <table>
+        <thead><tr><th>序号</th><th>分支机构名称</th><th>负责人</th><th>成立日期</th><th>状态</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="xs-pagination-wrap ent-pagination" current-page="1">
+        <div class="el-pagination is-background ent-pagination">
+          <button type="button" class="btn-prev" disabled aria-disabled="true">上一页</button>
+          <ul class="el-pager">
+            ${Array.from({ length: pageCount }, (_, index) => `<li class="number">${index + 1}</li>`).join("")}
+          </ul>
+          <button type="button" class="btn-next" aria-disabled="false">下一页</button>
+        </div>
+      </div>
+    </div>
+    `,
+    { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+  );
+  const document = dom.window.document;
+  const tbody = document.querySelector("tbody")!;
+  const pager = document.querySelector<HTMLElement>(".xs-pagination-wrap.ent-pagination")!;
+  let currentPage = 1;
+  const render = (): void => {
+    const start = (currentPage - 1) * pageSize;
+    tbody.innerHTML = rows
+      .slice(start, start + pageSize)
+      .map(
+        (row, index) =>
+          `<tr><td>${start + index + 1}</td><td>${row.name}</td><td>${row.manager}</td><td>${row.date}</td><td>${row.status}</td></tr>`,
+      )
+      .join("");
+    pager.setAttribute("current-page", String(currentPage));
+    pager.querySelectorAll<HTMLElement>(".el-pager li.number").forEach((item, index) => {
+      item.classList.toggle("is-active", index + 1 === currentPage);
+    });
+    const previous = pager.querySelector<HTMLButtonElement>(".btn-prev")!;
+    previous.disabled = currentPage === 1;
+    previous.setAttribute("aria-disabled", String(currentPage === 1));
+    const next = pager.querySelector<HTMLButtonElement>(".btn-next")!;
+    next.disabled = currentPage === pageCount;
+    next.setAttribute("aria-disabled", String(currentPage === pageCount));
+  };
+  pager.querySelector<HTMLButtonElement>(".btn-prev")!.addEventListener("click", () => {
+    if (currentPage > 1) {
+      currentPage -= 1;
+      render();
+    }
+  });
+  pager.querySelector<HTMLButtonElement>(".btn-next")!.addEventListener("click", () => {
+    if (currentPage < pageCount) {
+      currentPage += 1;
+      render();
+    }
+  });
+  render();
+  return document;
+}
 
 describe("riskbird V2 module extraction", () => {
   it("extracts structured shareholders, controllers, equity, branches, groups and public event tables", () => {
@@ -203,5 +280,251 @@ describe("Riskbird business-information tab supplement", () => {
     expect(ok).toBe(true);
     expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
     expect(page.textContent).toContain("统一社会信用代码");
+  });
+});
+
+describe("Riskbird pagination and capture coverage", () => {
+  it("collects every visible page, records total/visited pages/time range, and restores the original page", async () => {
+    const document = createPagedBranchesDocument(23);
+
+    const result = await collectRiskbirdBasicPagedModules(document, 0);
+    const status = result.fields.moduleStatus?.branches;
+
+    expect(result.fields.branches).toHaveLength(23);
+    expect(status).toMatchObject({
+      state: "loaded",
+      expected: 23,
+      collected: 23,
+      pages: 3,
+      visitedPages: 3,
+    });
+    expect(status?.timeRange).toEqual({ start: "2020-01-01", end: "2020-01-23" });
+    expect(document.querySelector(".xs-pagination-wrap.ent-pagination")?.getAttribute("current-page")).toBe("1");
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("marks capped pagination as partial with an explicit gap instead of claiming complete", async () => {
+    const document = createPagedBranchesDocument(23);
+
+    const result = await collectRiskbirdBasicPagedModules(document, 0, { maxPages: 1 });
+    const status = result.fields.moduleStatus?.branches;
+
+    expect(result.fields.branches).toHaveLength(10);
+    expect(status).toMatchObject({
+      state: "partial",
+      expected: 23,
+      collected: 10,
+      pages: 3,
+      visitedPages: 1,
+      retryable: true,
+    });
+    expect(status?.note).toContain("分页上限1页");
+    expect(result.warnings.join(" ")).toContain("分支机构采集不完整");
+    expect(result.warnings.join(" ")).toContain("不能据此排除关联");
+  });
+
+  it("distinguishes skeleton timeout from a page-confirmed zero count", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-menu-column-item">股东信息 5</div>
+      <div class="info-tabs-menu-column-item disabled">分支机构 0</div>
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">股东信息</div>
+        <table>
+          <thead><tr><th>股东名称</th><th>认缴出资比例</th></tr></thead>
+          <tbody><tr><td><span class="xs-skeleton"></span></td><td><span class="xs-skeleton"></span></td></tr></tbody>
+        </table>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+
+    const result = await collectRiskbirdBasicPagedModules(dom.window.document, 0);
+
+    expect(result.fields.moduleStatus?.shareholders).toMatchObject({
+      state: "timeout",
+      expected: 5,
+      collected: 0,
+      retryable: true,
+    });
+    expect(result.fields.moduleStatus?.branches).toMatchObject({
+      state: "empty",
+      expected: 0,
+      collected: 0,
+    });
+    expect(result.warnings.join(" ")).toContain("股东信息采集不完整");
+    expect(result.warnings.join(" ")).not.toContain("分支机构采集不完整");
+  });
+
+  it("reads module menu counts including 999+ unknown totals", () => {
+    const dom = new JSDOM(`
+      <div class="info-tabs-menu-column-item">分支机构 93</div>
+      <div class="info-tabs-menu-column-item">行政许可 999+</div>
+      <div class="info-tabs-menu-column-item disabled">客户 0</div>
+    `);
+
+    const counts = readRiskbirdMenuCounts(dom.window.document);
+
+    expect(counts.get("分支机构")).toEqual({ expected: 93, rawCount: "93", disabled: false });
+    expect(counts.get("行政许可")).toEqual({ expected: null, rawCount: "999+", disabled: false });
+    expect(counts.get("客户")).toEqual({ expected: 0, rawCount: "0", disabled: true });
+  });
+
+  it("merges listed-company executives from 上市信息 and marks the executive list complete", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-menu-column-item">高级职员 2</div>
+      <div class="info-tabs-menu-column-item">企业高管 3</div>
+      <div class="info-tabs-top">
+        <div class="info-tabs-item info-tabs-item-checked">基本信息 1</div>
+        <div class="info-tabs-item">上市信息 3</div>
+      </div>
+      <div id="page"></div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-top .info-tabs-item"));
+    const page = document.getElementById("page")!;
+    const basicHtml = `
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">高级职员</div>
+        <table><thead><tr><th>序号</th><th>人员姓名</th><th>职位</th></tr></thead>
+        <tbody><tr><td>1</td><td>张三</td><td>董事</td></tr><tr><td>2</td><td>李四</td><td>监事</td></tr></tbody></table>
+      </div>
+    `;
+    const listedHtml = `
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">企业高管</div>
+        <table><thead><tr><th>序号</th><th>高管姓名</th><th>职位</th></tr></thead>
+        <tbody><tr><td>1</td><td>张三</td><td>董事</td></tr><tr><td>2</td><td>李四</td><td>监事</td></tr><tr><td>3</td><td>王五</td><td>总经理</td></tr></tbody></table>
+      </div>
+    `;
+    page.innerHTML = basicHtml;
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((item) => item.classList.toggle("info-tabs-item-checked", item === tab));
+        page.innerHTML = index === 1 ? listedHtml : basicHtml;
+      });
+    });
+
+    const result = await collectRiskbirdBasicPagedModules(document, 0);
+
+    expect(result.fields.executives).toHaveLength(3);
+    expect(result.fields.moduleStatus?.executives).toMatchObject({
+      state: "loaded",
+      expected: 3,
+      collected: 3,
+    });
+    expect(result.fields.moduleStatus?.executives?.note).toContain("上市信息-企业高管");
+    expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
+  });
+
+  it("paginates business bidding records and treats confirmed zero modules as empty", async () => {
+    const pageCount = 2;
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      title: `测试项目公告${index + 1}`,
+      date: `2024-02-${String(index + 1).padStart(2, "0")}`,
+    }));
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-menu-column-item">招投标 12</div>
+      <div class="info-tabs-menu-column-item disabled">行政许可 0</div>
+      <div class="info-tabs-menu-column-item disabled">客户 0</div>
+      <div class="info-tabs-menu-column-item">企业年报 1</div>
+      <div class="info-tabs-top">
+        <div class="info-tabs-item info-tabs-item-checked">基本信息 1</div>
+        <div class="info-tabs-item">经营信息 12</div>
+      </div>
+      <div id="page"></div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    dom.window.scrollTo = (() => undefined) as typeof dom.window.scrollTo;
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-item"));
+    const page = document.getElementById("page")!;
+    const basicHtml = "<p>basic</p>";
+    const businessHtml = `
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">招投标</div>
+        <table>
+          <thead><tr><th>序号</th><th>公告标题</th><th>企业角色</th><th>招标方</th><th>公告日期</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="xs-pagination-wrap ent-pagination" current-page="1">
+          <div class="el-pagination is-background ent-pagination">
+            <button type="button" class="btn-prev" disabled aria-disabled="true">上一页</button>
+            <ul class="el-pager"><li class="number is-active">1</li><li class="number">2</li></ul>
+            <button type="button" class="btn-next" aria-disabled="false">下一页</button>
+          </div>
+        </div>
+      </div>
+      <a href="/detail/annualReport/eX?arCheYear=2024">2024年度报告 2025-03-01</a>
+    `;
+    page.innerHTML = basicHtml;
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((item) => item.classList.toggle("info-tabs-item-checked", item === tab));
+        page.innerHTML = index === 1 ? businessHtml : basicHtml;
+        if (index === 1) {
+          const tbody = page.querySelector("tbody")!;
+          const pager = page.querySelector<HTMLElement>(".xs-pagination-wrap.ent-pagination")!;
+          let currentPage = 1;
+          const render = (): void => {
+            const start = (currentPage - 1) * 10;
+            tbody.innerHTML = rows
+              .slice(start, start + 10)
+              .map((row, rowIndex) => `<tr><td>${start + rowIndex + 1}</td><td>${row.title}</td><td>招标方</td><td>采购人</td><td>${row.date}</td></tr>`)
+              .join("");
+            pager.setAttribute("current-page", String(currentPage));
+            pager.querySelectorAll<HTMLElement>(".el-pager li.number").forEach((item, itemIndex) => {
+              item.classList.toggle("is-active", itemIndex + 1 === currentPage);
+            });
+          };
+          pager.querySelector<HTMLButtonElement>(".btn-next")!.addEventListener("click", () => {
+            if (currentPage < pageCount) {
+              currentPage += 1;
+              render();
+            }
+          });
+          pager.querySelector<HTMLButtonElement>(".btn-prev")!.addEventListener("click", () => {
+            if (currentPage > 1) {
+              currentPage -= 1;
+              render();
+            }
+          });
+          render();
+        }
+      });
+    });
+
+    const result = await collectRiskbirdBusinessInfo(document, 0);
+
+    expect(result.fields.biddingRecords).toHaveLength(12);
+    expect(result.fields.moduleStatus?.biddingRecords).toMatchObject({
+      state: "loaded",
+      expected: 12,
+      collected: 12,
+      pages: 2,
+      visitedPages: 2,
+    });
+    expect(result.fields.moduleStatus?.biddingRecords?.timeRange).toEqual({
+      start: "2024-02-01",
+      end: "2024-02-12",
+    });
+    expect(result.fields.moduleStatus?.administrativeLicenses).toMatchObject({
+      state: "empty",
+      expected: 0,
+      collected: 0,
+    });
+    expect(result.fields.moduleStatus?.customers).toMatchObject({ state: "empty", expected: 0 });
+    expect(result.fields.moduleStatus?.annualReportLinks).toMatchObject({
+      state: "loaded",
+      expected: 1,
+      collected: 1,
+    });
+    expect(result.warnings).toEqual([]);
+    expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
   });
 });

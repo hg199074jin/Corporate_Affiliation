@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { formatCaptureState, formatModuleLabel } from "./coverage";
 import { formatPersonnelChanges, getEmails } from "./format";
 import { RISK_LABELS, STRENGTH_LABELS } from "./labels";
 import type { CompanyCapture, ComparisonResult, EvidenceItem } from "./types";
@@ -207,10 +208,18 @@ function buildCoverageRows(result: ComparisonResult): Array<Record<string, strin
     for (const [moduleName, status] of Object.entries(company.moduleStatus ?? {})) {
       rows.push({
         企业名称: company.companyName,
-        模块: moduleName,
+        模块: formatModuleLabel(moduleName),
+        模块标识: moduleName,
         状态: status.state,
+        状态说明: formatCaptureState(status.state),
         预计条数: status.expected ?? "",
         已采条数: status.collected,
+        总页数: status.pages ?? "",
+        已访问页数: status.visitedPages ?? "",
+        时间范围: status.timeRange
+          ? `${status.timeRange.start ?? "?"}至${status.timeRange.end ?? "?"}`
+          : "",
+        可重试: status.retryable ? "是" : "",
         缺失字段: (company.missingFields ?? []).join("、"),
         告警: (company.warnings ?? []).join("；"),
         备注: status.note ?? "",
@@ -220,9 +229,15 @@ function buildCoverageRows(result: ComparisonResult): Array<Record<string, strin
       rows.push({
         企业名称: company.companyName,
         模块: "整体",
+        模块标识: "overall",
         状态: "unknown",
+        状态说明: formatCaptureState("unknown"),
         预计条数: "",
         已采条数: "",
+        总页数: "",
+        已访问页数: "",
+        时间范围: "",
+        可重试: "是",
         缺失字段: (company.missingFields ?? []).join("、"),
         告警: (company.warnings ?? []).join("；"),
         备注: "旧采集数据或未提供模块状态",
@@ -230,7 +245,22 @@ function buildCoverageRows(result: ComparisonResult): Array<Record<string, strin
     }
   }
   for (const warning of result.warnings ?? []) {
-    rows.push({ 企业名称: "比对范围", 模块: "warning", 状态: "warn", 预计条数: "", 已采条数: "", 缺失字段: "", 告警: warning, 备注: "" });
+    rows.push({
+      企业名称: "比对范围",
+      模块: "warning",
+      模块标识: "warning",
+      状态: "warn",
+      状态说明: "告警",
+      预计条数: "",
+      已采条数: "",
+      总页数: "",
+      已访问页数: "",
+      时间范围: "",
+      可重试: "",
+      缺失字段: "",
+      告警: warning,
+      备注: "",
+    });
   }
   return rows;
 }

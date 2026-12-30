@@ -1,10 +1,11 @@
 import { riskbirdLabelKeywords, riskbirdSelectors } from "./riskbirdSelectors";
-import { extractRiskbirdV2Fields } from "./riskbirdV2Extractor";
+import { extractRiskbirdV2Fields, readRiskbirdMenuCounts } from "./riskbirdV2Extractor";
 import { findStatusAttentionMatch } from "../shared/labels";
 import { makeCompanyShortName, normalizePersonName, normalizePhoneList } from "../shared/normalize";
 import type {
   ChangeRecord,
   CompanyCapture,
+  ModuleCaptureStatus,
   PersonnelChangeRecord,
   PersonnelRoleCategory,
   ShareholderChangeRecord,
@@ -29,6 +30,7 @@ export interface PreparedPersonnelChanges {
   changeRecords: ChangeRecord[];
   shareholderChanges: ShareholderChangeRecord[];
   warnings: string[];
+  coverage?: ModuleCaptureStatus;
 }
 
 export function extractRiskbirdCompany(
@@ -754,7 +756,13 @@ interface ChangeRow {
 export function extractPersonnelChangesFromDocument(document: Document): PreparedPersonnelChanges {
   const changeTable = findChangeTable(document);
   if (!changeTable) {
-    return { records: [], changeRecords: [], shareholderChanges: [], warnings: [] };
+    return {
+      records: [],
+      changeRecords: [],
+      shareholderChanges: [],
+      warnings: [],
+      coverage: buildChangeCoverage(document, [], 0, 0, [], false),
+    };
   }
   const rows = dedupeChangeRows(readChangeRows(changeTable));
   const parsed = parsePersonnelChangeRows(rows);
@@ -762,6 +770,7 @@ export function extractPersonnelChangesFromDocument(document: Document): Prepare
     ...parsed,
     changeRecords: buildRetainedChangeRecords(rows),
     shareholderChanges: parseShareholderChangeRows(rows),
+    coverage: buildChangeCoverage(document, rows, 1, rows.length > 0 ? 1 : 0, parsed.warnings, true),
   };
 }
 
@@ -771,7 +780,13 @@ export async function collectRiskbirdPersonnelChanges(
 ): Promise<PreparedPersonnelChanges> {
   const changeTable = findChangeTable(document);
   if (!changeTable) {
-    return { records: [], changeRecords: [], shareholderChanges: [], warnings: [] };
+    return {
+      records: [],
+      changeRecords: [],
+      shareholderChanges: [],
+      warnings: [],
+      coverage: buildChangeCoverage(document, [], 0, 0, [], false),
+    };
   }
 
   const scope: ParentNode = changeTable.table.closest(".xs-data-module-box") ?? document;
@@ -782,8 +797,11 @@ export async function collectRiskbirdPersonnelChanges(
         .filter(Boolean),
     ),
   ).sort((left, right) => Number(left) - Number(right));
+  const totalPages =
+    pages.length > 0 ? Math.max(...pages.map((page) => Number(page)).filter((value) => Number.isFinite(value))) : 1;
   const warnings: string[] = [];
   const collectedRows: ChangeRow[] = [];
+  let visitedPages = 0;
 
   await waitForChangeRows(changeTable, waitMs > 0 ? 1500 : 0);
 
@@ -795,9 +813,20 @@ export async function collectRiskbirdPersonnelChanges(
       ...parsed,
       changeRecords: buildRetainedChangeRecords(rows),
       shareholderChanges: parseShareholderChangeRows(rows),
+      coverage: buildChangeCoverage(
+        document,
+        rows,
+        totalPages,
+        rows.length > 0 ? 1 : 0,
+        [...warnings, ...parsed.warnings],
+        true,
+      ),
     };
   }
 
+  if (totalPages > pages.length) {
+    warnings.push("变更信息分页列表未展示全部页码，采集可能不完整");
+  }
   const originalPage = getActiveChangePage(scope) ?? pages[0];
   for (const page of pages) {
     if (getActiveChangePage(scope) !== page) {
@@ -819,6 +848,7 @@ export async function collectRiskbirdPersonnelChanges(
     }
     await expandFoldedChangeCells(changeTable.table, waitMs);
     collectedRows.push(...readChangeRows(changeTable));
+    visitedPages += 1;
   }
 
   if (getActiveChangePage(scope) !== originalPage) {
@@ -837,6 +867,72 @@ export async function collectRiskbirdPersonnelChanges(
     changeRecords: buildRetainedChangeRecords(rows),
     shareholderChanges: parseShareholderChangeRows(rows),
     warnings: Array.from(new Set([...warnings, ...parsed.warnings])),
+    coverage: buildChangeCoverage(
+      document,
+      rows,
+      totalPages,
+      visitedPages,
+      [...warnings, ...parsed.warnings],
+      true,
+    ),
+  };
+}
+
+function buildChangeCoverage(
+  document: Document,
+  rows: ChangeRow[],
+  totalPages: number,
+  visitedPages: number,
+  warnings: string[],
+  hasTable: boolean,
+): ModuleCaptureStatus {
+  const menu = readRiskbirdMenuCounts(document).get("变更信息");
+  const expected = menu?.expected ?? null;
+  const rawUnknown = Boolean(menu?.rawCount && menu.rawCount.endsWith("+"));
+  const dates = rows
+    .map((row) => normalizeExtractedDate(row.date))
+    .filter((value): value is string => Boolean(value))
+    .sort();
+  const timeRange = dates.length > 0 ? { start: dates[0], end: dates[dates.length - 1] } : null;
+  const notes: string[] = [];
+  if (rawUnknown) {
+    notes.push("页面显示999+，实际总数未知");
+  }
+  let state: ModuleCaptureStatus["state"];
+  if (menu?.expected === 0 && rows.length === 0) {
+    state = "empty";
+    notes.push("变更信息页面明确显示0条");
+  } else if (warnings.length > 0) {
+    state = rows.length > 0 ? "partial" : "timeout";
+  } else if (!hasTable) {
+    state = expected !== null && expected > 0 ? "unvisited" : "unknown";
+    notes.push(
+      expected !== null && expected > 0
+        ? `变更信息页面显示${menu?.rawCount ?? expected}条，但未取得模块`
+        : "变更信息未找到模块且页面未展示总数，不能确认是0条",
+    );
+  } else if (expected !== null && rows.length < expected) {
+    state = rows.length > 0 ? "partial" : "timeout";
+    notes.push(`页面显示总数${expected}条，已采${rows.length}条`);
+  } else if (visitedPages < totalPages) {
+    state = visitedPages > 0 ? "partial" : "timeout";
+    notes.push(`已访问${visitedPages}/${totalPages}页`);
+  } else if (rows.length > 0) {
+    state = "loaded";
+  } else if (expected === null && hasTable) {
+    state = "empty";
+  } else {
+    state = "unknown";
+  }
+  return {
+    state,
+    expected,
+    collected: rows.length,
+    pages: totalPages > 0 ? totalPages : null,
+    visitedPages,
+    timeRange,
+    retryable: state === "partial" || state === "timeout" || state === "unknown",
+    note: notes.length > 0 ? notes.join("；") : undefined,
   };
 }
 

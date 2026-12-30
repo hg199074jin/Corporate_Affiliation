@@ -386,12 +386,7 @@ export function analyzeCommonPersonnelTeam(
   first: CompanyCapture,
   second: CompanyCapture,
 ): RuleEvidenceDraft | null {
-  if (
-    first.missingFields?.includes("executives") ||
-    second.missingFields?.includes("executives") ||
-    (first.executives ?? []).length === 0 ||
-    (second.executives ?? []).length === 0
-  ) {
+  if (!hasCompleteExecutiveList(first) || !hasCompleteExecutiveList(second)) {
     return null;
   }
   const firstPeople = teamPeople(first);
@@ -422,6 +417,17 @@ export function analyzeCommonPersonnelTeam(
     asOfPurchaseStatus: "current_only",
     originalText: sharedNames.join("、"),
   };
+}
+
+function hasCompleteExecutiveList(company: CompanyCapture): boolean {
+  const status = company.moduleStatus?.executives;
+  if (!status || status.state !== "loaded") {
+    return false;
+  }
+  if (status.expected !== null && status.collected < status.expected) {
+    return false;
+  }
+  return !company.missingFields?.includes("executives") && (company.executives ?? []).length > 0;
 }
 
 function teamPeople(company: CompanyCapture): Map<string, string> {

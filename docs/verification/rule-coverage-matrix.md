@@ -12,7 +12,7 @@
 | P01 | 法定代表人/负责人姓名完全一致强命中 | comparator legalRepresentative；comparator.test | ✅ |
 | P02 | 任意当前职务同名强命中（含法人/董事/监事/经理/财务/联络员/股东/实控/分支负责人等） | comparePeople：legal/executives/shareholders(剔除法人机构)/实控人/受益所有人/受益股东/分支负责人/合伙人 | 🟡 核心已测，分支/合伙人未单测 |
 | P03 | 同一人多职务全部保留、N 家企业 | collectPeople 保留全部职务；historical 区间多角色合并；samePersonName 去重匹配逻辑 | ✅ |
-| P04 | 共同人员比例/核心团队 | v2Rules.analyzeCommonPersonnelTeam：仅在两企业法定代表人与高管名单完整已采集时统计共同姓名数及占较小团队比例（≥2人或占比≥50%时输出 suspicious 辅助证据 commonPersonnelTeam，ruleId=P04）；该辅助线索不参与风险加权；v2Rules.test 覆盖完整/缺失名单 | ✅ |
+| P04 | 共同人员比例/核心团队 | v2Rules.analyzeCommonPersonnelTeam：仅在两企业 `moduleStatus.executives.state=loaded`、`collected>=expected` 且无缺失字段、名单非空时统计共同姓名数及占较小团队比例（≥2人或占比≥50%输出 suspicious 辅助证据 commonPersonnelTeam，ruleId=P04）；partial/timeout/旧记录未证实完整性时不计算；该辅助线索不参与风险加权；v2Rules.test 覆盖完整/缺失/部分/未证实名单 | ✅ |
 | P05 | 同名精确命中不要求身份 ID；同姓/拼音不命中 | legal/samePersonName 精确匹配；identityStatus=name_exact；测试覆盖 | ✅ |
 | P06 | 亲属/关系仅凭可见证据 | 未实现公开证据关系抽取 | ❌ |
 | C01 | 当前公开电话完全一致 | exactPhone strong；comparator.test | ✅ |

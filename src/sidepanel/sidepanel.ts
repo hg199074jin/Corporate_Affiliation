@@ -1,5 +1,6 @@
 import "./sidepanel.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
+import { formatModuleCoverage, isCoverageGap } from "../shared/coverage";
 import { emptyToNull, escapeHtml, formatFieldLabel, formatTime, getEmails, splitList } from "../shared/format";
 import { findStatusAttentionMatch, RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
 import { makeCompanyShortName } from "../shared/normalize";
@@ -264,6 +265,15 @@ function renderCaptures(): void {
         formatExecutives(capture.executives) || (capture.emptyFields?.includes("executives") ? "暂无" : "-");
       const changeCount = (capture.changeRecords ?? []).length || (capture.personnelChanges ?? []).length;
       const personnelChangeCount = (capture.personnelChanges ?? []).length;
+      const coverageEntries = Object.entries(capture.moduleStatus ?? {}).filter(([, status]) =>
+        isCoverageGap(status),
+      );
+      const coverageHtml =
+        coverageEntries.length > 0
+          ? `<p class="meta">采集覆盖：${coverageEntries
+              .map(([moduleName, status]) => escapeHtml(formatModuleCoverage(moduleName, status)))
+              .join("；")}</p>`
+          : "";
       const chips = [
         statusText ? `<span class="chip">${escapeHtml(statusText)}</span>` : "",
         attentionText ? `<span class="chip chip-warning">${escapeHtml(attentionText)}</span>` : "",
@@ -281,6 +291,7 @@ function renderCaptures(): void {
               <p class="meta">邮箱：${escapeHtml(emailText)} / 股东：${escapeHtml((capture.shareholders ?? []).join("、") || "-")}</p>
               <p class="meta">高级职员：${escapeHtml(executivesText)}</p>
               ${changeCount > 0 ? `<p class="meta">历史变更：${changeCount} 条（人员任职 ${personnelChangeCount} 条）</p>` : ""}
+              ${coverageHtml}
             </div>
             <button class="icon-button" type="button" data-edit="${escapeHtml(capture.id)}">校正</button>
           </div>

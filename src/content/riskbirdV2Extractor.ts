@@ -7,10 +7,12 @@ import type {
   BeneficialShareholderInfo,
   BiddingRecord,
   BranchInfo,
+  CaptureState,
   CompanyCapture,
   CustomerRecord,
   EquityInvestment,
   GroupAffiliation,
+  ModuleCaptureStatus,
   PartnerInfo,
   ShareholderDetail,
   ShareholderEntityType,
@@ -20,6 +22,63 @@ interface TableData {
   headers: string[];
   rows: string[][];
 }
+
+export type RiskbirdPagedModuleKey =
+  | "shareholders"
+  | "actualControllers"
+  | "beneficialOwners"
+  | "beneficialShareholders"
+  | "executives"
+  | "outboundInvestments"
+  | "branches"
+  | "groupAffiliations"
+  | "partners"
+  | "biddingRecords"
+  | "administrativeLicenses"
+  | "customers";
+
+export interface RiskbirdMenuCount {
+  expected: number | null;
+  rawCount: string | null;
+  disabled: boolean;
+}
+
+export interface RiskbirdPagedCollectOptions {
+  maxPages?: number;
+}
+
+const DEFAULT_MAX_PAGES = 50;
+const RESTRICTED_PATTERN = /(解锁查看权限|暂无查看权限|登录后查看|开通会员|升级会员|VIP专享|权限不足)/;
+const MODULE_LABELS: Record<RiskbirdPagedModuleKey, string> = {
+  shareholders: "股东信息",
+  actualControllers: "实际控制人",
+  beneficialOwners: "受益所有人",
+  beneficialShareholders: "受益股东",
+  executives: "高级职员",
+  outboundInvestments: "对外投资",
+  branches: "分支机构",
+  groupAffiliations: "所属集团",
+  partners: "合伙人",
+  biddingRecords: "招投标",
+  administrativeLicenses: "行政许可",
+  customers: "客户",
+};
+const BASIC_MODULE_KEYS: RiskbirdPagedModuleKey[] = [
+  "shareholders",
+  "actualControllers",
+  "beneficialOwners",
+  "beneficialShareholders",
+  "executives",
+  "outboundInvestments",
+  "branches",
+  "groupAffiliations",
+  "partners",
+];
+const BUSINESS_MODULE_KEYS: RiskbirdPagedModuleKey[] = [
+  "biddingRecords",
+  "administrativeLicenses",
+  "customers",
+];
 
 export function extractRiskbirdV2Fields(
   document: Document,
@@ -90,6 +149,7 @@ export function extractRiskbirdV2Fields(
 export async function collectRiskbirdBusinessInfo(
   document: Document,
   waitMs = 300,
+  options: RiskbirdPagedCollectOptions = {},
 ): Promise<{ fields: Partial<CompanyCapture>; warnings: string[] }> {
   const warnings: string[] = [];
   const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-top .info-tabs-item"));
@@ -123,12 +183,45 @@ export async function collectRiskbirdBusinessInfo(
     }
     await waitForBusinessReady(document, waitMs > 0 ? Math.max(2500, waitMs * 8) : 0);
   }
-  const pending = businessTablesPending(document);
   const rendered = businessPageRendered(document);
-  if (waitMs > 0 && (pending || !rendered)) {
+  if (waitMs > 0 && !rendered) {
     warnings.push("经营信息页签数据未返回或仍在加载，招投标/行政许可/客户/年报链接可能不完整");
   }
-  const fields = extractRiskbirdV2Fields(document, cleanText(document.body?.textContent), null, []);
+  const menuCounts = readRiskbirdMenuCounts(document);
+  const maxPages = resolveMaxPages(options);
+  const results: Partial<Record<RiskbirdPagedModuleKey, { items: unknown[]; status: ModuleCaptureStatus }>> = {};
+
+  for (const key of BUSINESS_MODULE_KEYS) {
+    const label = MODULE_LABELS[key];
+    const menu = menuCounts.get(label);
+    let box = findModuleContainer(document, key);
+    if (!box && menu && (menu.expected === null || menu.expected > 0)) {
+      box = await waitForElement(
+        () => findModuleContainer(document, key),
+        waitMs > 0 ? Math.max(2000, waitMs * 8) : 0,
+      );
+    }
+    if (!box) {
+      const status = moduleStatusWithoutContainer(label, menu, rendered);
+      results[key] = { items: [], status };
+      if (shouldWarnForCoverage(status)) {
+        warnings.push(describeCoverageGap(label, status));
+      }
+      continue;
+    }
+    const collected = await collectPagedModule(document, box, key, menu, label, waitMs, maxPages);
+    results[key] = collected;
+    if (shouldWarnForCoverage(collected.status)) {
+      warnings.push(describeCoverageGap(label, collected.status));
+    }
+  }
+
+  const annualReportLinks = extractAnnualReportLinks(document);
+  const annualStatus = buildYearReportStatus(annualReportLinks, menuCounts.get("企业年报"), rendered);
+  if (shouldWarnForCoverage(annualStatus)) {
+    warnings.push(describeCoverageGap("企业年报", annualStatus));
+  }
+
   if (!alreadyActive && originalTab) {
     originalTab.click();
     await sleep(waitMs);
@@ -136,21 +229,175 @@ export async function collectRiskbirdBusinessInfo(
   view?.scrollTo(originalScrollX, originalScrollY);
   return {
     fields: {
-      biddingRecords: fields.biddingRecords ?? [],
-      administrativeLicenses: fields.administrativeLicenses ?? [],
-      customers: fields.customers ?? [],
-      annualReportLinks: fields.annualReportLinks ?? [],
-      moduleStatus: fields.moduleStatus
-        ? {
-            biddingRecords: fields.moduleStatus.biddingRecords,
-            administrativeLicenses: fields.moduleStatus.administrativeLicenses,
-            customers: fields.moduleStatus.customers,
-            annualReportLinks: fields.moduleStatus.annualReportLinks,
-          }
-        : undefined,
+      biddingRecords: results.biddingRecords?.items as BiddingRecord[] | undefined,
+      administrativeLicenses: results.administrativeLicenses?.items as AdministrativeLicense[] | undefined,
+      customers: results.customers?.items as CustomerRecord[] | undefined,
+      annualReportLinks,
+      moduleStatus: {
+        biddingRecords: results.biddingRecords!.status,
+        administrativeLicenses: results.administrativeLicenses!.status,
+        customers: results.customers!.status,
+        annualReportLinks: annualStatus,
+      },
     },
-    warnings,
+    warnings: Array.from(new Set(warnings)),
   };
+}
+
+export async function collectRiskbirdBasicPagedModules(
+  document: Document,
+  waitMs = 300,
+  options: RiskbirdPagedCollectOptions = {},
+): Promise<{ fields: Partial<CompanyCapture>; warnings: string[] }> {
+  const warnings: string[] = [];
+  const view = document.defaultView;
+  const originalScrollX = view?.scrollX ?? 0;
+  const originalScrollY = view?.scrollY ?? 0;
+  const menuCounts = readRiskbirdMenuCounts(document);
+  const maxPages = resolveMaxPages(options);
+  const results: Partial<Record<RiskbirdPagedModuleKey, { items: unknown[]; status: ModuleCaptureStatus }>> = {};
+  const pageRendered = Boolean(document.querySelector("table.xs-descriptions-box")) || menuCounts.size > 0;
+
+  for (const key of BASIC_MODULE_KEYS) {
+    const label = MODULE_LABELS[key];
+    const menu = menuCounts.get(label);
+    let box = findModuleContainer(document, key);
+    if (!box && menu && (menu.expected === null || menu.expected > 0)) {
+      box = await waitForElement(
+        () => findModuleContainer(document, key),
+        waitMs > 0 ? Math.max(2000, waitMs * 8) : 0,
+      );
+    }
+    if (!box) {
+      const status = moduleStatusWithoutContainer(label, menu, pageRendered);
+      results[key] = { items: [], status };
+      if (key !== "executives" && shouldWarnForCoverage(status)) {
+        warnings.push(describeCoverageGap(label, status));
+      }
+      continue;
+    }
+    const collected = await collectPagedModule(document, box, key, menu, label, waitMs, maxPages);
+    results[key] = collected;
+    if (key !== "executives" && shouldWarnForCoverage(collected.status)) {
+      warnings.push(describeCoverageGap(label, collected.status));
+    }
+  }
+
+  let executiveItems = results.executives?.items as Array<{ name: string; role: string | null }> | undefined;
+  let executiveStatus = results.executives?.status;
+  const listed = await collectRiskbirdListedExecutives(document, waitMs, options);
+  if (listed) {
+    const basicItems = executiveItems ?? [];
+    const merged = dedupeBy(
+      [...basicItems, ...listed.items],
+      (item) => `${item.name}|${item.role ?? ""}`,
+    );
+    executiveItems = merged;
+    if (listed.status.state === "loaded" || listed.status.state === "empty") {
+      executiveStatus = {
+        ...listed.status,
+        collected: listed.items.length,
+        note: `${listed.status.note ? `${listed.status.note}；` : ""}取自上市信息-企业高管，已与基本信息高级职员合并去重`,
+      };
+    } else if (listed.items.length > 0 || listed.status.state !== "unknown") {
+      executiveStatus = {
+        ...listed.status,
+        state: merged.length > 0 ? "partial" : listed.status.state,
+        collected: merged.length,
+        note: `${listed.status.note ?? "上市信息-企业高管未完整采集"}；已保留基本信息高级职员 ${basicItems.length} 条，名单不完整，P04 不按完整名单计算`,
+        retryable: true,
+      };
+    }
+  }
+
+  const shareholderDetails = (results.shareholders?.items ?? []) as ShareholderDetail[];
+  const shareholders = dedupeBy(shareholderDetails, (item) => item.name).map((item) => item.name);
+  const moduleStatus: Record<string, ModuleCaptureStatus> = {};
+  for (const key of BASIC_MODULE_KEYS) {
+    const status = results[key]!.status;
+    if (key === "partners" && status.state === "unknown") {
+      continue;
+    }
+    moduleStatus[key] = status;
+  }
+  if (executiveStatus) {
+    moduleStatus.executives = executiveStatus;
+    if (shouldWarnForCoverage(executiveStatus)) {
+      warnings.push(describeCoverageGap("高级职员/企业高管", executiveStatus));
+    }
+  }
+  if (waitMs > 0) {
+    view?.scrollTo(originalScrollX, originalScrollY);
+  }
+
+  return {
+    fields: {
+      shareholderDetails,
+      shareholders,
+      actualControllers: (results.actualControllers?.items ?? []) as ActualControllerInfo[],
+      beneficialOwners: (results.beneficialOwners?.items ?? []) as BeneficialOwnerInfo[],
+      beneficialShareholders: (results.beneficialShareholders?.items ?? []) as BeneficialShareholderInfo[],
+      executives: executiveItems ?? [],
+      outboundInvestments: (results.outboundInvestments?.items ?? []) as EquityInvestment[],
+      branches: (results.branches?.items ?? []) as BranchInfo[],
+      groupAffiliations: (results.groupAffiliations?.items ?? []) as GroupAffiliation[],
+      partners: (results.partners?.items ?? []) as PartnerInfo[],
+      moduleStatus,
+    },
+    warnings: Array.from(new Set(warnings)),
+  };
+}
+
+async function collectRiskbirdListedExecutives(
+  document: Document,
+  waitMs: number,
+  options: RiskbirdPagedCollectOptions,
+): Promise<{ items: Array<{ name: string; role: string | null }>; status: ModuleCaptureStatus } | null> {
+  const topTabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-top .info-tabs-item"));
+  const listedTab = topTabs.find((tab) => cleanText(tab.textContent).startsWith("上市信息"));
+  if (!listedTab) {
+    return null;
+  }
+  const originalTab =
+    topTabs.find((tab) => cleanText(tab.className).includes("info-tabs-item-checked")) ??
+    topTabs.find((tab) => cleanText(tab.textContent).startsWith("基本信息")) ??
+    null;
+  if (!cleanText(listedTab.className).includes("info-tabs-item-checked")) {
+    listedTab.click();
+    await sleep(waitMs);
+  }
+  const menuCounts = readRiskbirdMenuCounts(document);
+  const label = "企业高管";
+  const box = await waitForElement(
+    () => findListedExecutivesContainer(document),
+    waitMs > 0 ? Math.max(2000, waitMs * 8) : 0,
+  );
+  let collected: { items: Array<{ name: string; role: string | null }>; status: ModuleCaptureStatus };
+  if (!box) {
+    collected = {
+      items: [],
+      status: moduleStatusWithoutContainer(label, menuCounts.get(label), true),
+    };
+  } else {
+    const result = await collectPagedModule(
+      document,
+      box,
+      "executives",
+      menuCounts.get(label),
+      label,
+      waitMs,
+      resolveMaxPages(options),
+    );
+    collected = {
+      items: result.items as Array<{ name: string; role: string | null }>,
+      status: result.status,
+    };
+  }
+  if (originalTab && !cleanText(originalTab.className).includes("info-tabs-item-checked")) {
+    originalTab.click();
+    await sleep(waitMs);
+  }
+  return collected;
 }
 
 export async function activateRiskbirdBasicTab(document: Document, waitMs = 300): Promise<boolean> {
@@ -226,14 +473,793 @@ function sleep(waitMs: number): Promise<void> {
   return waitMs > 0 ? new Promise((resolve) => setTimeout(resolve, waitMs)) : Promise.resolve();
 }
 
+export function readRiskbirdMenuCounts(document: Document): Map<string, RiskbirdMenuCount> {
+  const counts = new Map<string, RiskbirdMenuCount>();
+  for (const item of Array.from(document.querySelectorAll(".info-tabs-menu-column-item"))) {
+    const text = cleanText(item.textContent);
+    if (!text) {
+      continue;
+    }
+    const disabled = cleanText(item.className).split(/\s+/).includes("disabled");
+    const match = text.match(/^(.*?)\s+(\d+\+?|\d+)$/);
+    const label = match ? cleanText(match[1]) : text;
+    const rawCount = match ? match[2] : null;
+    const expected =
+      rawCount && /^\d+$/.test(rawCount)
+        ? Number(rawCount)
+        : disabled && !rawCount
+          ? 0
+          : null;
+    if (label) {
+      counts.set(label, { expected, rawCount, disabled });
+    }
+  }
+  return counts;
+}
+
+function resolveMaxPages(options: RiskbirdPagedCollectOptions): number {
+  const value = options.maxPages;
+  return value && Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_MAX_PAGES;
+}
+
+function detectModuleKey(tables: TableData[]): RiskbirdPagedModuleKey | null {
+  const has = (predicate: (headers: string[]) => boolean): boolean => tables.some((table) => predicate(table.headers));
+  if (has((headers) => findHeader(headers, [/公告标题/]) >= 0 && findHeader(headers, [/企业角色/]) >= 0)) {
+    return "biddingRecords";
+  }
+  if (
+    has(
+      (headers) =>
+        findHeader(headers, [/许可文件编号|证书编号|许可证编号/]) >= 0 &&
+        findHeader(headers, [/许可文件名称|证书名称/]) >= 0,
+    )
+  ) {
+    return "administrativeLicenses";
+  }
+  if (has((headers) => findHeader(headers, [/客户名称/]) >= 0 && findHeader(headers, [/合作次数/]) >= 0)) {
+    return "customers";
+  }
+  if (has((headers) => findHeader(headers, [/被投资企业/]) >= 0)) {
+    return "outboundInvestments";
+  }
+  if (has((headers) => findHeader(headers, [/分支机构名称/]) >= 0)) {
+    return "branches";
+  }
+  if (has((headers) => findHeader(headers, [/集团名称/]) >= 0)) {
+    return "groupAffiliations";
+  }
+  if (has((headers) => findHeader(headers, [/受益所有人名称/]) >= 0)) {
+    return "beneficialOwners";
+  }
+  if (has((headers) => findHeader(headers, [/受益股东名称/]) >= 0)) {
+    return "beneficialShareholders";
+  }
+  if (
+    has(
+      (headers) =>
+        findHeader(headers, [/合伙人名称|执行事务合伙人|合伙人姓名/]) >= 0 &&
+        !headers.some((header) => /被投资企业|受益所有人|受益股东|股东名称/.test(header)),
+    )
+  ) {
+    return "partners";
+  }
+  if (
+    has((headers) => {
+      const nameIndex = findHeader(headers, [/^股东名称$/, /股东名称/]);
+      const ratioIndex = findHeader(headers, [/认缴出资比例/, /持股比例/, /出资比例/]);
+      const subscribedIndex = findHeader(headers, [/认缴出资额/, /持股数量/]);
+      return nameIndex >= 0 && (ratioIndex >= 0 || subscribedIndex >= 0);
+    })
+  ) {
+    return "shareholders";
+  }
+  if (
+    has((headers) => {
+      if (headers.length < 2) {
+        return false;
+      }
+      return ["控股股东", "实际控制人", "最终控制人", "实际控制人名称"].includes(headers[1]);
+    })
+  ) {
+    return "actualControllers";
+  }
+  if (
+    has(
+      (headers) =>
+        findHeader(headers, [/人员姓名/, /高管姓名/]) >= 0 && findHeader(headers, [/^职位$/]) >= 0,
+    )
+  ) {
+    return "executives";
+  }
+  return null;
+}
+
+function findModuleContainer(document: Document, key: RiskbirdPagedModuleKey): Element | null {
+  for (const box of Array.from(document.querySelectorAll(".xs-data-module-box"))) {
+    if (detectModuleKey(collectTables(box)) === key) {
+      return box;
+    }
+  }
+  for (const table of Array.from(document.querySelectorAll("table"))) {
+    if (table.closest(".xs-data-module-box")) {
+      continue;
+    }
+    if (detectModuleKey(collectTables(table)) === key) {
+      return table;
+    }
+  }
+  return null;
+}
+
+function findListedExecutivesContainer(document: Document): Element | null {
+  for (const box of Array.from(document.querySelectorAll(".xs-data-module-box"))) {
+    const tables = collectTables(box);
+    if (
+      tables.some(
+        (table) =>
+          table.headers.some((header) => header.includes("高管姓名")) &&
+          table.headers.some((header) => header === "职位"),
+      )
+    ) {
+      return box;
+    }
+  }
+  for (const table of Array.from(document.querySelectorAll("table"))) {
+    if (table.closest(".xs-data-module-box")) {
+      continue;
+    }
+    const tables = collectTables(table);
+    if (
+      tables.some(
+        (candidate) =>
+          candidate.headers.some((header) => header.includes("高管姓名")) &&
+          candidate.headers.some((header) => header === "职位"),
+      )
+    ) {
+      return table;
+    }
+  }
+  return null;
+}
+
+async function waitForElement(selector: () => Element | null, timeoutMs: number): Promise<Element | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const found = selector();
+    if (found) {
+      return found;
+    }
+    if (timeoutMs <= 0 || Date.now() >= deadline) {
+      return null;
+    }
+    await sleep(120);
+  }
+}
+
+function extractModuleRows(document: Document, container: Element, key: RiskbirdPagedModuleKey): unknown[] {
+  const tables = collectTables(container);
+  switch (key) {
+    case "shareholders":
+      return extractShareholderDetails(document, tables);
+    case "actualControllers":
+      return extractActualControllers(tables);
+    case "beneficialOwners":
+      return extractBeneficialOwners(tables);
+    case "beneficialShareholders":
+      return extractBeneficialShareholders(tables);
+    case "executives":
+      return extractExecutivesFromTables(tables);
+    case "outboundInvestments":
+      return extractOutboundInvestments(tables);
+    case "branches":
+      return extractBranches(tables);
+    case "groupAffiliations":
+      return extractGroupAffiliations(tables);
+    case "partners":
+      return extractPartners(tables);
+    case "biddingRecords":
+      return extractBiddingRecords(tables);
+    case "administrativeLicenses":
+      return extractAdministrativeLicenses(tables);
+    case "customers":
+      return extractCustomers(tables);
+    default:
+      return [];
+  }
+}
+
+function moduleDedupeKey(key: RiskbirdPagedModuleKey, item: unknown): string {
+  const row = item as Record<string, unknown>;
+  switch (key) {
+    case "shareholders":
+      return `${row.name ?? ""}|${row.ratioText ?? ""}|${row.subscribedAmount ?? ""}`;
+    case "actualControllers":
+      return `${row.sourceSection ?? ""}|${row.name ?? ""}`;
+    case "beneficialOwners":
+      return `${row.name ?? ""}`;
+    case "beneficialShareholders":
+      return `${row.name ?? ""}|${row.benefitRatio ?? ""}`;
+    case "executives":
+      return `${row.name ?? ""}|${row.role ?? ""}`;
+    case "outboundInvestments":
+      return `${row.companyName ?? ""}`;
+    case "branches":
+      return `${row.name ?? ""}`;
+    case "groupAffiliations":
+      return `${row.groupName ?? ""}`;
+    case "partners":
+      return `${row.name ?? ""}|${row.role ?? ""}`;
+    case "biddingRecords":
+      return `${row.title ?? ""}|${row.tenderer ?? ""}|${row.date ?? ""}`;
+    case "administrativeLicenses":
+      return `${row.certificateNo ?? ""}|${row.name ?? ""}`;
+    case "customers":
+      return `${row.customerName ?? ""}|${row.date ?? ""}`;
+    default:
+      return "";
+  }
+}
+
+function moduleDates(key: RiskbirdPagedModuleKey, item: unknown): string[] {
+  const row = item as Record<string, unknown>;
+  const value = (field: string): string[] => (typeof row[field] === "string" ? [row[field] as string] : []);
+  switch (key) {
+    case "shareholders":
+      return value("subscribedDate");
+    case "outboundInvestments":
+    case "branches":
+      return value("establishmentDate");
+    case "administrativeLicenses":
+      return [...value("validFrom"), ...value("validTo")];
+    case "biddingRecords":
+    case "customers":
+      return value("date");
+    default:
+      return [];
+  }
+}
+
+function normalizeRangeDate(value: string): string | null {
+  const match = value.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (!match) {
+    return null;
+  }
+  return `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
+}
+
+function computeTimeRange(
+  key: RiskbirdPagedModuleKey,
+  items: unknown[],
+): { start: string | null; end: string | null } | null {
+  const dates = items
+    .flatMap((item) => moduleDates(key, item))
+    .map(normalizeRangeDate)
+    .filter((value): value is string => Boolean(value))
+    .sort();
+  if (dates.length === 0) {
+    return null;
+  }
+  return { start: dates[0], end: dates[dates.length - 1] };
+}
+
+function moduleHasSkeleton(container: Element): boolean {
+  return container.querySelector("table .xs-skeleton") !== null;
+}
+
+function moduleRestricted(container: Element): boolean {
+  return RESTRICTED_PATTERN.test(cleanText(container.textContent));
+}
+
+function moduleHasExplicitEmpty(container: Element): boolean {
+  const text = cleanText(container.textContent);
+  return /(暂无数据|暂无相关信息|暂无内容|暂无$)/.test(text);
+}
+
+function moduleSignature(container: Element): string {
+  return Array.from(container.querySelectorAll("table tbody tr"))
+    .slice(0, 4)
+    .map((row) => cleanText(row.textContent))
+    .join("||");
+}
+
+function findModulePager(container: Element): HTMLElement | null {
+  return (
+    container.querySelector<HTMLElement>(".xs-pagination-wrap.ent-pagination") ??
+    container.querySelector<HTMLElement>(".ent-pagination[current-page]")
+  );
+}
+
+function getPagerCurrentPage(pager: HTMLElement): string {
+  const attribute = pager.getAttribute("current-page");
+  if (attribute) {
+    return attribute;
+  }
+  return cleanText(pager.querySelector(".el-pager li.is-active, .el-pager li.active")?.textContent);
+}
+
+function getPagerTotalPages(pager: HTMLElement): number {
+  const numbers = Array.from(pager.querySelectorAll(".el-pager li.number"))
+    .map((button) => Number(cleanText(button.textContent)))
+    .filter((value) => Number.isFinite(value) && value > 0);
+  return numbers.length > 0 ? Math.max(...numbers) : 1;
+}
+
+function pagerButtonDisabled(button: HTMLButtonElement): boolean {
+  return button.disabled || button.getAttribute("aria-disabled") === "true" || button.classList.contains("disabled");
+}
+
+async function waitForModuleReady(
+  document: Document,
+  container: Element,
+  key: RiskbirdPagedModuleKey,
+  expected: number | null,
+  timeoutMs: number,
+): Promise<"ready" | "empty" | "timeout" | "restricted"> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    if (moduleRestricted(container)) {
+      return "restricted";
+    }
+    if (!moduleHasSkeleton(container)) {
+      const items = extractModuleRows(document, container, key);
+      if (items.length > 0) {
+        return "ready";
+      }
+      if (moduleHasExplicitEmpty(container)) {
+        return "empty";
+      }
+      if (expected === null) {
+        return "ready";
+      }
+    }
+    if (timeoutMs <= 0 || Date.now() >= deadline) {
+      return "timeout";
+    }
+    await sleep(120);
+  }
+}
+
+async function waitForModulePage(
+  container: Element,
+  pager: HTMLElement,
+  expectedPage: string,
+  previousSignature: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const matches =
+      getPagerCurrentPage(pager) === expectedPage &&
+      !moduleHasSkeleton(container) &&
+      moduleSignature(container) !== previousSignature;
+    if (matches) {
+      return true;
+    }
+    if (timeoutMs <= 0 || Date.now() >= deadline) {
+      return false;
+    }
+    await sleep(60);
+  }
+}
+
+async function clickPagerPage(
+  container: Element,
+  pager: HTMLElement,
+  targetPage: string,
+  waitMs: number,
+): Promise<boolean> {
+  if (getPagerCurrentPage(pager) === targetPage) {
+    return true;
+  }
+  const button = Array.from(pager.querySelectorAll<HTMLElement>(".el-pager li.number")).find(
+    (item) => cleanText(item.textContent) === targetPage,
+  );
+  if (!button) {
+    return false;
+  }
+  const previousSignature = moduleSignature(container);
+  button.click();
+  return waitForModulePage(container, pager, targetPage, previousSignature, waitMs > 0 ? Math.max(1500, waitMs * 6) : 0);
+}
+
+async function clickNextPage(
+  container: Element,
+  pager: HTMLElement,
+  currentPage: string,
+  waitMs: number,
+): Promise<boolean> {
+  const nextButton = pager.querySelector<HTMLButtonElement>("button.btn-next");
+  if (!nextButton || pagerButtonDisabled(nextButton)) {
+    return false;
+  }
+  const previousSignature = moduleSignature(container);
+  nextButton.click();
+  const targetPage = String(Number(currentPage) + 1);
+  return waitForModulePage(container, pager, targetPage, previousSignature, waitMs > 0 ? Math.max(1500, waitMs * 6) : 0);
+}
+
+async function restoreModulePage(
+  container: Element,
+  pager: HTMLElement,
+  originalPage: string,
+  waitMs: number,
+): Promise<void> {
+  let guard = 0;
+  while (getPagerCurrentPage(pager) !== originalPage && guard < 100) {
+    guard += 1;
+    const current = Number(getPagerCurrentPage(pager));
+    const target = Number(originalPage);
+    if (!Number.isFinite(current) || !Number.isFinite(target)) {
+      break;
+    }
+    if (target < current) {
+      const previousButton = pager.querySelector<HTMLButtonElement>("button.btn-prev");
+      if (!previousButton || pagerButtonDisabled(previousButton)) {
+        break;
+      }
+      const signature = moduleSignature(container);
+      previousButton.click();
+      if (!(await waitForModulePage(container, pager, String(current - 1), signature, waitMs > 0 ? 1500 : 0))) {
+        break;
+      }
+    } else if (target > current) {
+      const signature = moduleSignature(container);
+      const nextButton = pager.querySelector<HTMLButtonElement>("button.btn-next");
+      if (!nextButton || pagerButtonDisabled(nextButton)) {
+        break;
+      }
+      nextButton.click();
+      if (!(await waitForModulePage(container, pager, String(current + 1), signature, waitMs > 0 ? 1500 : 0))) {
+        break;
+      }
+    }
+  }
+}
+
+async function expandModuleCells(container: Element, waitMs: number): Promise<void> {
+  const buttons = Array.from(container.querySelectorAll<HTMLElement>(".td-box-more-btn")).filter((button) =>
+    cleanText(button.textContent).includes("展开"),
+  );
+  if (buttons.length === 0) {
+    return;
+  }
+  for (const button of buttons) {
+    button.click();
+  }
+  await sleep(waitMs);
+}
+
+async function collectPagedModule(
+  document: Document,
+  container: Element,
+  key: RiskbirdPagedModuleKey,
+  menu: RiskbirdMenuCount | undefined,
+  label: string,
+  waitMs: number,
+  maxPages: number,
+): Promise<{ items: unknown[]; status: ModuleCaptureStatus }> {
+  const expected = menu?.expected ?? null;
+  const rawUnknown = Boolean(menu?.rawCount && menu.rawCount.endsWith("+"));
+  if (expected === 0) {
+    return {
+      items: [],
+      status: {
+        state: "empty",
+        expected: 0,
+        collected: 0,
+        pages: 0,
+        visitedPages: 0,
+        timeRange: null,
+        note: `${label}页面明确显示0条`,
+      },
+    };
+  }
+  if (waitMs > 0) {
+    try {
+      (container as HTMLElement).scrollIntoView?.({ block: "center" });
+    } catch {
+      // ignore environments without layout support
+    }
+    await sleep(Math.min(waitMs, 120));
+  }
+  if (moduleRestricted(container)) {
+    return {
+      items: [],
+      status: {
+        state: "restricted",
+        expected,
+        collected: 0,
+        pages: null,
+        visitedPages: 0,
+        timeRange: null,
+        retryable: false,
+        note: `${label}需权限或登录后查看，免费页面未取得`,
+      },
+    };
+  }
+
+  const waitBudget = waitMs > 0 ? Math.max(2000, waitMs * 8) : 0;
+  const ready = await waitForModuleReady(document, container, key, expected, waitBudget);
+  if (ready === "restricted") {
+    return {
+      items: [],
+      status: {
+        state: "restricted",
+        expected,
+        collected: 0,
+        pages: null,
+        visitedPages: 0,
+        timeRange: null,
+        retryable: false,
+        note: `${label}需权限或登录后查看，免费页面未取得`,
+      },
+    };
+  }
+  if (ready === "empty") {
+    return {
+      items: [],
+      status: {
+        state: "empty",
+        expected: expected ?? 0,
+        collected: 0,
+        pages: 0,
+        visitedPages: 0,
+        timeRange: null,
+        note: `${label}页面显示暂无数据`,
+      },
+    };
+  }
+  if (ready === "timeout") {
+    return {
+      items: [],
+      status: {
+        state: "timeout",
+        expected,
+        collected: 0,
+        pages: null,
+        visitedPages: 0,
+        timeRange: null,
+        retryable: true,
+        note: `${label}模块仍为骨架屏或未加载完成${rawUnknown ? "（页面显示999+）" : ""}`,
+      },
+    };
+  }
+
+  const pager = findModulePager(container);
+  const totalPages = pager ? getPagerTotalPages(pager) : 1;
+  const originalPage = pager ? getPagerCurrentPage(pager) || "1" : "1";
+  let failure: string | null = null;
+  if (pager && originalPage !== "1") {
+    const moved = await clickPagerPage(container, pager, "1", waitMs);
+    if (!moved) {
+      failure = "无法回到第1页，未开始分页采集";
+    }
+  }
+
+  const pageLimit = Math.min(totalPages, maxPages);
+  let items: unknown[] = [];
+  let visitedPages = 0;
+  if (!failure) {
+    for (let page = 1; page <= pageLimit; page += 1) {
+      const pageText = String(page);
+      if (pager) {
+        const readyForPage =
+          getPagerCurrentPage(pager) === pageText && !moduleHasSkeleton(container)
+            ? true
+            : await waitForModulePage(container, pager, pageText, moduleSignature(container), waitMs > 0 ? waitBudget : 0);
+        if (!readyForPage) {
+          failure = `第${page}页加载超时`;
+          break;
+        }
+      }
+      await expandModuleCells(container, waitMs);
+      const pageItems = extractModuleRows(document, container, key);
+      if (pageItems.length === 0 && pager) {
+        failure = `第${page}页未读取到数据`;
+        break;
+      }
+      items = dedupeBy([...items, ...pageItems], (item) => moduleDedupeKey(key, item));
+      visitedPages += 1;
+      if (page < pageLimit && pager) {
+        const nextButton = pager.querySelector<HTMLButtonElement>("button.btn-next");
+        if (!nextButton || pagerButtonDisabled(nextButton)) {
+          failure = `第${page + 1}页无可用下一页按钮`;
+          break;
+        }
+        const advanced = await clickNextPage(container, pager, pageText, waitMs);
+        if (!advanced) {
+          failure = `第${page + 1}页加载超时`;
+          break;
+        }
+      }
+    }
+  }
+
+  if (pager && getPagerCurrentPage(pager) !== originalPage) {
+    await restoreModulePage(container, pager, originalPage, waitMs);
+  }
+
+  const timeRange = computeTimeRange(key, items);
+  const notes: string[] = [];
+  if (rawUnknown) {
+    notes.push("页面显示999+，实际总数未知");
+  }
+  if (totalPages > maxPages) {
+    notes.push(`达到分页上限${maxPages}页，剩余${totalPages - maxPages}页未采集`);
+  }
+  if (failure) {
+    notes.push(failure);
+  }
+  if (expected !== null && items.length < expected) {
+    notes.push(`页面显示总数${expected}条，已采${items.length}条`);
+  }
+
+  let state: CaptureState;
+  if (items.length === 0) {
+    state = failure ? (failure.includes("超时") ? "timeout" : "error") : "unknown";
+  } else if (failure) {
+    state = "partial";
+  } else if (visitedPages < totalPages || totalPages > maxPages) {
+    state = "partial";
+  } else if (expected !== null && items.length < expected) {
+    state = "partial";
+  } else {
+    state = "loaded";
+  }
+  if (state === "partial" && !failure && expected === null && visitedPages === totalPages && totalPages <= maxPages) {
+    state = "loaded";
+  }
+  if (expected === null && rawUnknown && visitedPages === totalPages && totalPages <= maxPages) {
+    notes.push(`已遍历全部${totalPages}页`);
+  }
+
+  return {
+    items,
+    status: {
+      state,
+      expected,
+      collected: items.length,
+      pages: totalPages,
+      visitedPages,
+      timeRange,
+      retryable: state === "partial" || state === "timeout" || state === "error",
+      note: notes.length > 0 ? notes.join("；") : undefined,
+    },
+  };
+}
+
+function moduleStatusWithoutContainer(
+  label: string,
+  menu: RiskbirdMenuCount | undefined,
+  pageRendered: boolean,
+): ModuleCaptureStatus {
+  if (menu?.expected === 0) {
+    return {
+      state: "empty",
+      expected: 0,
+      collected: 0,
+      pages: 0,
+      visitedPages: 0,
+      timeRange: null,
+      note: `${label}页面明确显示0条`,
+    };
+  }
+  if (!pageRendered) {
+    return {
+      state: "unvisited",
+      expected: menu?.expected ?? null,
+      collected: 0,
+      pages: null,
+      visitedPages: 0,
+      timeRange: null,
+      retryable: true,
+      note: `${label}所在页面尚未渲染或未访问`,
+    };
+  }
+  if (menu && (menu.expected !== null || menu.rawCount)) {
+    return {
+      state: "unvisited",
+      expected: menu.expected,
+      collected: 0,
+      pages: null,
+      visitedPages: 0,
+      timeRange: null,
+      retryable: true,
+      note: `${label}页面显示${menu.rawCount ?? menu.expected ?? "有数据"}条，但当前页签未渲染该模块，尚未取得`,
+    };
+  }
+  return {
+    state: "unknown",
+    expected: menu?.expected ?? null,
+    collected: 0,
+    pages: null,
+    visitedPages: 0,
+    timeRange: null,
+    retryable: true,
+    note: menu
+      ? `${label}页面未显示总数且当前未找到模块，不能确认是0条`
+      : `${label}未找到模块且页面未展示总数，不能确认是0条`,
+  };
+}
+
+function buildYearReportStatus(
+  links: AnnualReportLink[],
+  menu: RiskbirdMenuCount | undefined,
+  pageRendered: boolean,
+): ModuleCaptureStatus {
+  const expected = menu?.expected ?? null;
+  const rawUnknown = Boolean(menu?.rawCount && menu.rawCount.endsWith("+"));
+  const dates = links
+    .map((item) => (item.publishDate ? normalizeRangeDate(item.publishDate) : null))
+    .filter((value): value is string => Boolean(value))
+    .sort();
+  const timeRange = dates.length > 0 ? { start: dates[0], end: dates[dates.length - 1] } : null;
+  let state: CaptureState;
+  if (menu?.expected === 0) {
+    state = links.length === 0 ? "empty" : "partial";
+  } else if (expected !== null) {
+    state = links.length >= expected ? "loaded" : links.length > 0 ? "partial" : "timeout";
+  } else if (links.length > 0) {
+    state = "loaded";
+  } else if (!pageRendered) {
+    state = "timeout";
+  } else {
+    state = "unknown";
+  }
+  const notes: string[] = [];
+  if (rawUnknown) {
+    notes.push("页面显示999+，实际总数未知");
+  }
+  if (expected !== null && links.length < expected) {
+    notes.push(`页面显示总数${expected}条，已采${links.length}条`);
+  }
+  return {
+    state,
+    expected,
+    collected: links.length,
+    pages: null,
+    visitedPages: 0,
+    timeRange,
+    retryable: state === "partial" || state === "timeout" || state === "unknown",
+    note: notes.length > 0 ? notes.join("；") : undefined,
+  };
+}
+
+function shouldWarnForCoverage(status: ModuleCaptureStatus): boolean {
+  if (["partial", "timeout", "restricted", "error", "missing"].includes(status.state)) {
+    return true;
+  }
+  if (status.state === "unvisited") {
+    return status.expected === null || status.expected > 0;
+  }
+  return false;
+}
+
+function describeCoverageGap(label: string, status: ModuleCaptureStatus): string {
+  const counts =
+    status.expected !== null
+      ? `已采${status.collected}/${status.expected}条`
+      : `已采${status.collected}条（页面总数未知）`;
+  const pages =
+    status.pages !== null && status.pages !== undefined
+      ? `，${status.visitedPages ?? 0}/${status.pages}页`
+      : "";
+  const note = status.note ? `；${status.note}` : "";
+  const retry = status.retryable ? "；可重新采集重试" : "";
+  return `${label}采集不完整：${counts}${pages}${note}${retry}；未取得部分不等于0条，不能据此排除关联`;
+}
+
 function statusOf(count: number, name: string): { state: "loaded" | "empty"; expected: null; collected: number; note?: string } {
   return count > 0
     ? { state: "loaded", expected: null, collected: count }
     : { state: "empty", expected: null, collected: 0, note: `${name}未显示数据（可能为 0 条、需切换标签或当前版本尚未加载）` };
 }
 
-function collectTables(document: Document): TableData[] {
-  return Array.from(document.querySelectorAll("table"))
+function collectTables(root: ParentNode): TableData[] {
+  const nested = Array.from(root.querySelectorAll("table"));
+  const rootTag = (root as unknown as { tagName?: string }).tagName;
+  const tables = rootTag === "TABLE" ? [root as unknown as HTMLTableElement, ...nested] : nested;
+  return tables
     .map((table) => {
       const headerCells = Array.from(table.querySelectorAll("thead th, thead td"));
       const headers =
@@ -644,6 +1670,25 @@ function extractCustomers(tables: TableData[]): CustomerRecord[] {
     }
   }
   return dedupeBy(results, (item) => `${item.customerName}|${item.date ?? ""}`);
+}
+
+function extractExecutivesFromTables(tables: TableData[]): Array<{ name: string; role: string | null }> {
+  const results: Array<{ name: string; role: string | null }> = [];
+  for (const table of tables) {
+    const nameIndex = findHeader(table.headers, [/人员姓名/, /高管姓名/]);
+    const roleIndex = findHeader(table.headers, [/^职位$/]);
+    if (nameIndex < 0 || roleIndex < 0) {
+      continue;
+    }
+    for (const row of table.rows) {
+      const name = stripPersonDecoration(cellValue(row, nameIndex) || "");
+      if (!name || /^姓名$/.test(name)) {
+        continue;
+      }
+      results.push({ name, role: cellValue(row, roleIndex) });
+    }
+  }
+  return dedupeBy(results, (item) => `${item.name}|${item.role ?? ""}`);
 }
 
 function extractAnnualReportLinks(document: Document): AnnualReportLink[] {

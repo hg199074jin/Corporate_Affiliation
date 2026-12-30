@@ -1,4 +1,5 @@
 import { getCompanyDisplayName } from "./format";
+import { buildCompanyCoverageWarning } from "./coverage";
 import { RISK_LABELS } from "./labels";
 import { maxRiskLevel, scoreEvidenceFacts } from "./scoring";
 import type { CompanyCapture, ComparisonResult, EvidenceItem, RiskLevel } from "./types";
@@ -82,7 +83,14 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
   const strongCount = pairScores.reduce((total, score) => total + score.strongFacts.length, 0);
   const suspiciousCount = pairScores.reduce((total, score) => total + score.suspiciousFacts.length, 0);
   const scope = companies.map(getCompanyDisplayName).join("、") || "当前企业";
-  const warnings = companies.flatMap((company) => company.warnings);
+  const coverageWarnings = companies
+    .map((company) => buildCompanyCoverageWarning(company))
+    .filter((warning): warning is string => Boolean(warning));
+  const warnings = Array.from(new Set([...companies.flatMap((company) => company.warnings), ...coverageWarnings]));
+  const coverageNote =
+    coverageWarnings.length > 0
+      ? "另存在采集缺口，未取得部分不能视为0条，不能据此排除关联，请重试采集后再核查。"
+      : "";
 
   if (riskLevel === "none") {
     const statusNote =
@@ -95,9 +103,11 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
       riskLevel,
       summary:
         statusAttentionHits.length > 0
-          ? `未发现明显关联，存在${statusAttentionHits.length}项高关注状态`
-          : "未发现明显关联",
-      conclusion: `本次比对范围为${scope}。基于已采集字段，未发现明显关联线索。${statusNote}建议结合业务合同、资金流水、发票流向进一步核查。`,
+          ? `未发现明显关联，存在${statusAttentionHits.length}项高关注状态${coverageWarnings.length > 0 ? "，存在采集缺口" : ""}`
+          : coverageWarnings.length > 0
+            ? "未发现明显关联，存在采集缺口，不能排除关联"
+            : "未发现明显关联",
+      conclusion: `本次比对范围为${scope}。基于已采集字段，未发现明显关联线索。${statusNote}${coverageNote}建议结合业务合同、资金流水、发票流向进一步核查。`,
       warnings,
     };
   }
@@ -108,7 +118,7 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
   return {
     riskLevel,
     summary: `${riskLabel}，发现${strongCount}项强关联、${suspiciousCount}项疑似关联、${statusAttentionHits.length}项高关注状态。`,
-    conclusion: `本次比对范围为${scope}。${riskLabel}：${matchedFacts}。建议进一步核查相关企业的实际控制人、联系方式、办公地址、资金往来和交易真实性。`,
+    conclusion: `本次比对范围为${scope}。${riskLabel}：${matchedFacts}。${coverageNote}建议进一步核查相关企业的实际控制人、联系方式、办公地址、资金往来和交易真实性。`,
     warnings,
   };
 }

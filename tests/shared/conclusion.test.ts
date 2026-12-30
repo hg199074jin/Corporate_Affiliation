@@ -189,6 +189,30 @@ describe("buildComparisonConclusion", () => {
     expect(result.conclusion).toContain("企业状态高关注事项");
   });
 
+  it("highlights missing module coverage when no association clue is found", () => {
+    const incomplete = {
+      ...capturedCompany({ id: "a" }),
+      moduleStatus: {
+        biddingRecords: {
+          state: "partial" as const,
+          expected: 179,
+          collected: 10,
+          pages: 18,
+          visitedPages: 1,
+          retryable: true,
+        },
+      },
+    };
+    const result = conclusion([], [incomplete, capturedCompany({ id: "b" })]);
+
+    expect(result.riskLevel).toBe("none");
+    expect(result.summary).toContain("存在采集缺口");
+    expect(result.summary).toContain("不能排除关联");
+    expect(result.conclusion).toContain("不能据此排除关联");
+    expect(result.warnings.join(" ")).toContain("招投标");
+    expect(result.warnings.join(" ")).toContain("10/179");
+  });
+
   it("includes follow-up audit checks in the conclusion text", () => {
     const result = conclusion([evidence("exactPhone", "strong")]);
 

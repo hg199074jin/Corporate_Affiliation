@@ -1,5 +1,10 @@
 import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
-import { activateRiskbirdBasicTab, collectRiskbirdBusinessInfo } from "./riskbirdV2Extractor";
+import type { CompanyCapture, ModuleCaptureStatus } from "../shared/types";
+import {
+  activateRiskbirdBasicTab,
+  collectRiskbirdBasicPagedModules,
+  collectRiskbirdBusinessInfo,
+} from "./riskbirdV2Extractor";
 import {
   collectRiskbirdPersonnelChanges,
   expandRiskbirdPhoneMenus,
@@ -19,6 +24,77 @@ if (!document.getElementById(markerId)) {
 
 export function isRiskbirdCompanyDetailPage(url = window.location.href): boolean {
   return isRiskbirdCompanyDetailUrl(url);
+}
+
+function preferCollected<T>(
+  existing: T[] | undefined,
+  incoming: T[] | undefined,
+  status: ModuleCaptureStatus | undefined,
+): T[] | undefined {
+  if (!Array.isArray(incoming)) {
+    return existing;
+  }
+  const current = existing ?? [];
+  if (incoming.length >= current.length || status?.state === "empty" || status?.state === "loaded") {
+    return incoming;
+  }
+  return existing;
+}
+
+function applyCaptureFields(capture: CompanyCapture, fields: Partial<CompanyCapture>): void {
+  const status = fields.moduleStatus ?? {};
+  capture.shareholderDetails = preferCollected(
+    capture.shareholderDetails,
+    fields.shareholderDetails,
+    status.shareholders,
+  );
+  if (capture.shareholderDetails && capture.shareholderDetails.length > 0) {
+    capture.shareholders = Array.from(new Set(capture.shareholderDetails.map((item) => item.name).filter(Boolean)));
+  }
+  capture.actualControllers = preferCollected(
+    capture.actualControllers,
+    fields.actualControllers,
+    status.actualControllers,
+  );
+  capture.beneficialOwners = preferCollected(
+    capture.beneficialOwners,
+    fields.beneficialOwners,
+    status.beneficialOwners,
+  );
+  capture.beneficialShareholders = preferCollected(
+    capture.beneficialShareholders,
+    fields.beneficialShareholders,
+    status.beneficialShareholders,
+  );
+  capture.executives = preferCollected(capture.executives, fields.executives, status.executives) ?? [];
+  capture.outboundInvestments = preferCollected(
+    capture.outboundInvestments,
+    fields.outboundInvestments,
+    status.outboundInvestments,
+  );
+  capture.branches = preferCollected(capture.branches, fields.branches, status.branches);
+  capture.groupAffiliations = preferCollected(
+    capture.groupAffiliations,
+    fields.groupAffiliations,
+    status.groupAffiliations,
+  );
+  capture.partners = preferCollected(capture.partners, fields.partners, status.partners);
+  capture.biddingRecords = preferCollected(
+    capture.biddingRecords,
+    fields.biddingRecords,
+    status.biddingRecords,
+  );
+  capture.administrativeLicenses = preferCollected(
+    capture.administrativeLicenses,
+    fields.administrativeLicenses,
+    status.administrativeLicenses,
+  );
+  capture.customers = preferCollected(capture.customers, fields.customers, status.customers);
+  capture.annualReportLinks = preferCollected(
+    capture.annualReportLinks,
+    fields.annualReportLinks,
+    status.annualReportLinks,
+  );
 }
 
 if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
@@ -42,27 +118,22 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       .then(() => collectRiskbirdPersonnelChanges(document))
       .then(async (personnelChanges) => {
         const capture = extractRiskbirdCompany(document, Date.now(), personnelChanges);
+        if (personnelChanges.coverage) {
+          capture.moduleStatus = { ...(capture.moduleStatus ?? {}), changeRecords: personnelChanges.coverage };
+        }
+        const basic = await collectRiskbirdBasicPagedModules(document);
+        applyCaptureFields(capture, basic.fields);
         const supplement = await collectRiskbirdBusinessInfo(document);
-        capture.biddingRecords =
-          supplement.fields.biddingRecords && supplement.fields.biddingRecords.length > 0
-            ? supplement.fields.biddingRecords
-            : capture.biddingRecords;
-        capture.administrativeLicenses =
-          supplement.fields.administrativeLicenses && supplement.fields.administrativeLicenses.length > 0
-            ? supplement.fields.administrativeLicenses
-            : capture.administrativeLicenses;
-        capture.customers =
-          supplement.fields.customers && supplement.fields.customers.length > 0
-            ? supplement.fields.customers
-            : capture.customers;
-        capture.annualReportLinks =
-          supplement.fields.annualReportLinks && supplement.fields.annualReportLinks.length > 0
-            ? supplement.fields.annualReportLinks
-            : capture.annualReportLinks;
+        applyCaptureFields(capture, supplement.fields);
+        if (basic.fields.moduleStatus) {
+          capture.moduleStatus = { ...(capture.moduleStatus ?? {}), ...basic.fields.moduleStatus };
+        }
         if (supplement.fields.moduleStatus) {
           capture.moduleStatus = { ...(capture.moduleStatus ?? {}), ...supplement.fields.moduleStatus };
         }
-        capture.warnings = Array.from(new Set([...capture.warnings, ...supplement.warnings]));
+        capture.warnings = Array.from(
+          new Set([...capture.warnings, ...basic.warnings, ...supplement.warnings]),
+        );
         sendResponse({
           type: "capture.currentPage.result",
           ok: true,

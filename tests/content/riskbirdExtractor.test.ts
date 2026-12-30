@@ -815,5 +815,13 @@ describe("extractRiskbirdCompany", () => {
     });
     expect(collected.changeRecords).toHaveLength(2);
     expect(document.querySelector(".el-pager li.is-active")?.textContent?.trim()).toBe("1");
+    expect(collected.coverage).toMatchObject({
+      state: "loaded",
+      expected: null,
+      collected: 2,
+      pages: 2,
+      visitedPages: 2,
+    });
+    expect(collected.coverage?.timeRange).toEqual({ start: "2023-01-01", end: "2024-06-10" });
   });
 });

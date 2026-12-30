@@ -145,6 +145,48 @@ describe("Excel export", () => {
     expect(String(conclusionRows[0]["高度关注事项"])).toContain("注销");
     expect(evidenceRows.some((row) => row["比对字段"] === "企业状态")).toBe(true);
   });
+
+  it("exports module coverage state, page counts, retryability and time range", () => {
+    const resultWithCoverage = {
+      ...result,
+      companies: result.companies.map((company, index) =>
+        index === 0
+          ? {
+              ...company,
+              moduleStatus: {
+                biddingRecords: {
+                  state: "partial" as const,
+                  expected: 179,
+                  collected: 10,
+                  pages: 18,
+                  visitedPages: 1,
+                  timeRange: { start: "2024-01-01", end: "2024-12-31" },
+                  retryable: true,
+                },
+              },
+            }
+          : company,
+      ),
+    };
+    const workbook = buildComparisonWorkbook(resultWithCoverage);
+    const coverageRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+      workbook.Sheets["规则与覆盖"],
+      { defval: "" },
+    );
+    const row = coverageRows.find((item) => item["模块标识"] === "biddingRecords");
+
+    expect(row).toMatchObject({
+      模块: "招投标",
+      状态: "partial",
+      状态说明: "部分采集",
+      预计条数: 179,
+      已采条数: 10,
+      总页数: 18,
+      已访问页数: 1,
+      时间范围: "2024-01-01至2024-12-31",
+      可重试: "是",
+    });
+  });
 });
 
 describe("copy conclusion text", () => {

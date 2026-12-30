@@ -1,5 +1,6 @@
 import "./detail.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
+import { formatModuleCoverage, isCoverageGap } from "../shared/coverage";
 import { escapeHtml, formatDateTime, formatFieldLabel, formatPersonnelChange, formatPersonnelChanges, getEmails, truncate } from "../shared/format";
 import { buildRelationGraph } from "../shared/graph";
 import { RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
@@ -233,9 +234,30 @@ function renderCompanyCard(company: CompanyCapture): string {
         <div class="full"><dt>来源 URL</dt><dd><a href="${escapeHtml(company.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(company.sourceUrl)}</a></dd></div>
         <div class="full"><dt>采集时间</dt><dd>${escapeHtml(formatDateTime(company.capturedAt))}</dd></div>
       </dl>
+      ${renderCoverageStatus(company)}
       ${renderPersonnelChanges(company)}
       <div class="chip-row">${statusChip}${missingChips}${warningChips}</div>
     </article>
+  `;
+}
+
+function renderCoverageStatus(company: CompanyCapture): string {
+  const entries = Object.entries(company.moduleStatus ?? {});
+  if (entries.length === 0) {
+    return "";
+  }
+  return `
+    <div class="personnel-changes coverage-status">
+      <h4>采集覆盖状态</h4>
+      <ul>${entries
+        .map(
+          ([moduleName, status]) =>
+            `<li class="${isCoverageGap(status) ? "chip-warning" : ""}">${escapeHtml(formatModuleCoverage(moduleName, status))}${
+              status.note ? `（${escapeHtml(status.note)}）` : ""
+            }</li>`,
+        )
+        .join("")}</ul>
+    </div>
   `;
 }
 

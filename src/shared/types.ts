@@ -143,12 +143,25 @@ export interface PartnerInfo {
   ratioText: string | null;
 }
 
-export type CaptureState = "loaded" | "empty" | "missing" | "partial" | "restricted" | "timeout" | "error" | "unknown";
+export type CaptureState =
+  | "loaded"
+  | "empty"
+  | "missing"
+  | "unvisited"
+  | "partial"
+  | "restricted"
+  | "timeout"
+  | "error"
+  | "unknown";
 
 export interface ModuleCaptureStatus {
   state: CaptureState;
   expected: number | null;
   collected: number;
+  pages?: number | null;
+  visitedPages?: number;
+  timeRange?: { start: string | null; end: string | null } | null;
+  retryable?: boolean;
   note?: string;
 }
 

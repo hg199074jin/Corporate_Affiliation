@@ -207,4 +207,32 @@ describe("sidepanel", () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(document.getElementById("status-text")?.textContent).toBe("结论已复制"));
   });
+
+  it("shows module coverage gaps on the capture card", async () => {
+    const incompleteCapture: CompanyCapture = {
+      ...activeCompanyWithTwoPhones,
+      moduleStatus: {
+        biddingRecords: {
+          state: "partial",
+          expected: 179,
+          collected: 10,
+          pages: 18,
+          visitedPages: 1,
+          retryable: true,
+        },
+      },
+    };
+    mockRuntime({ captures: [incompleteCapture], latestResult: null, history: [] });
+    mountSidepanel();
+
+    await importSidepanel();
+    await vi.waitFor(() => expect(document.querySelector(".company-card")).toBeTruthy());
+
+    const text = document.getElementById("capture-list")?.textContent ?? "";
+    expect(text).toContain("采集覆盖");
+    expect(text).toContain("招投标");
+    expect(text).toContain("部分采集");
+    expect(text).toContain("10/179");
+    expect(text).toContain("1/18页");
+  });
 });

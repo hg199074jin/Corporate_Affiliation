@@ -201,6 +201,9 @@ describe("v2 equity, control and public event rules", () => {
         { name: "张一", role: "董事长" },
         { name: "李二", role: "财务负责人" },
       ],
+      moduleStatus: {
+        executives: { state: "loaded", expected: 2, collected: 2, pages: 1, visitedPages: 1 },
+      },
     });
     const b = company("companyB", {
       companyName: "乙合作有限公司",
@@ -210,6 +213,9 @@ describe("v2 equity, control and public event rules", () => {
         { name: "李二", role: "监事" },
         { name: "赵四", role: "董事" },
       ],
+      moduleStatus: {
+        executives: { state: "loaded", expected: 3, collected: 3, pages: 1, visitedPages: 1 },
+      },
     });
     const result = compareCompanies([a, b], 8700);
     const hit = result.evidence.find((item) => item.kind === "commonPersonnelTeam");
@@ -220,5 +226,20 @@ describe("v2 equity, control and public event rules", () => {
 
     const incomplete = compareCompanies([a, { ...b, missingFields: ["executives"] }], 8701);
     expect(incomplete.evidence.some((item) => item.kind === "commonPersonnelTeam")).toBe(false);
+    const partial = compareCompanies(
+      [
+        a,
+        {
+          ...b,
+          moduleStatus: {
+            executives: { state: "partial", expected: 22, collected: 10, pages: 3, visitedPages: 1, retryable: true },
+          },
+        },
+      ],
+      8702,
+    );
+    expect(partial.evidence.some((item) => item.kind === "commonPersonnelTeam")).toBe(false);
+    const legacyUnverified = compareCompanies([a, { ...b, moduleStatus: undefined }], 8703);
+    expect(legacyUnverified.evidence.some((item) => item.kind === "commonPersonnelTeam")).toBe(false);
   });
 });

@@ -23,6 +23,7 @@ const NON_TIMELINE_UNKNOWN_KINDS = new Set<EvidenceItem["kind"]>([
   "commonBidding",
   "commonLicense",
   "shareholderHistory",
+  "commonRecruitment",
 ]);
 
 function normalizeIsoDate(value: string | null | undefined): string | null {

@@ -127,6 +127,28 @@ export interface CustomerRecord {
   source: string | null;
 }
 
+export interface RecruitmentRecord {
+  position: string;
+  publishDate: string | null;
+  salary: string | null;
+  experience: string | null;
+  location: string | null;
+  content: string | null;
+  rawText?: string | null;
+}
+
+export interface QualificationCertificate {
+  certificateNo: string;
+  name: string | null;
+  certificationType: string | null;
+  authority: string | null;
+  status: string | null;
+  issueDate: string | null;
+  validTo: string | null;
+  content: string | null;
+  rawText?: string | null;
+}
+
 export interface AnnualReportLink {
   year: number | null;
   publishDate: string | null;
@@ -206,6 +228,8 @@ export interface CompanyCapture {
   biddingRecords?: BiddingRecord[];
   administrativeLicenses?: AdministrativeLicense[];
   customers?: CustomerRecord[];
+  recruitmentRecords?: RecruitmentRecord[];
+  qualificationCertificates?: QualificationCertificate[];
   annualReportLinks?: AnnualReportLink[];
   partners?: PartnerInfo[];
   moduleStatus?: Record<string, ModuleCaptureStatus>;
@@ -252,7 +276,8 @@ export type EvidenceKind =
   | "commonBidding"
   | "commonLicense"
   | "commonBusinessScope"
-  | "commonPersonnelTeam";
+  | "commonPersonnelTeam"
+  | "commonRecruitment";
 
 export interface EvidenceItem {
   id: string;

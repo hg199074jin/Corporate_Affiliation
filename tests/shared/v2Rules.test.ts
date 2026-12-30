@@ -340,4 +340,75 @@ describe("v2 equity, control and public event rules", () => {
     expect(candidate?.evidenceConfidence).toBe("low");
     expect(candidate?.relationType).toBe("bidding_announcement_candidate");
   });
+
+  it("detects the same qualification certificate number and similar recruitment postings as weak clues", () => {
+    const qualification = {
+      certificateNo: "CERT-001",
+      name: "食品生产资质",
+      certificationType: "管理体系",
+      authority: "某认证机构",
+      status: "有效",
+      issueDate: "2024-01-01",
+      validTo: "2027-01-01",
+      content: "认证范围",
+      rawText: "原始资质记录 | CERT-001",
+    };
+    const recruitment = {
+      position: "高级食品研发工程师",
+      publishDate: "2024-05-01",
+      salary: "面议",
+      experience: "3年",
+      location: "河南省漯河市经济技术开发区",
+      content: "联系电话 13800001234",
+      rawText: "原始招聘记录 | 高级食品研发工程师 | 13800001234",
+    };
+    const first = company("companyA", {
+      companyName: "甲公司",
+      qualificationCertificates: [qualification],
+      recruitmentRecords: [recruitment],
+    });
+    const second = company("companyB", {
+      companyName: "乙公司",
+      qualificationCertificates: [qualification],
+      recruitmentRecords: [{ ...recruitment, publishDate: "2024-05-10" }],
+    });
+    const result = compareCompanies([first, second], 8900);
+    const qualificationHit = result.evidence.find(
+      (item) => item.kind === "commonLicense" && item.ruleId === "B06",
+    );
+    const recruitmentHit = result.evidence.find((item) => item.kind === "commonRecruitment");
+
+    expect(qualificationHit?.fieldLabel).toContain("相同资质/行政许可证书编号");
+    expect(qualificationHit?.description).toContain("证书主体");
+    expect(qualificationHit?.sourceRefs?.[0]).toMatchObject({
+      module: "经营信息-资质证书",
+      rawText: qualification.rawText,
+      historicalYear: 2024,
+    });
+    expect(recruitmentHit?.ruleId).toBe("B07");
+    expect(recruitmentHit?.strength).toBe("suspicious");
+    expect(recruitmentHit?.description).toContain("招聘信息中联系电话一致");
+    expect(recruitmentHit?.description).toContain("办公地点一致");
+    expect(recruitmentHit?.sourceRefs?.[0]).toMatchObject({
+      module: "经营信息-招聘信息",
+      rawText: recruitment.rawText,
+      historicalYear: 2024,
+    });
+
+    const generic = company("companyA", {
+      companyName: "甲公司",
+      recruitmentRecords: [
+        { ...recruitment, position: "普工", content: "无联系方式", rawText: "普工 | 河南省漯河市经济技术开发区" },
+      ],
+    });
+    const genericOther = company("companyB", {
+      companyName: "乙公司",
+      recruitmentRecords: [
+        { ...recruitment, position: "普工", content: "无联系方式", rawText: "普工 | 河南省漯河市经济技术开发区" },
+      ],
+    });
+    expect(
+      compareCompanies([generic, genericOther], 8901).evidence.some((item) => item.kind === "commonRecruitment"),
+    ).toBe(false);
+  });
 });

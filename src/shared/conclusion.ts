@@ -28,6 +28,7 @@ const PAIR_SPECIFIC_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
   "commonLicense",
   "commonBusinessScope",
   "commonPersonnelTeam",
+  "commonRecruitment",
 ]);
 
 export interface BuiltConclusion {

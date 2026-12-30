@@ -14,6 +14,8 @@ import type {
   GroupAffiliation,
   ModuleCaptureStatus,
   PartnerInfo,
+  QualificationCertificate,
+  RecruitmentRecord,
   ShareholderDetail,
   ShareholderEntityType,
 } from "../shared/types";
@@ -36,7 +38,9 @@ export type RiskbirdPagedModuleKey =
   | "partners"
   | "biddingRecords"
   | "administrativeLicenses"
-  | "customers";
+  | "customers"
+  | "recruitmentRecords"
+  | "qualificationCertificates";
 
 export interface RiskbirdMenuCount {
   expected: number | null;
@@ -63,6 +67,8 @@ const MODULE_LABELS: Record<RiskbirdPagedModuleKey, string> = {
   biddingRecords: "招投标",
   administrativeLicenses: "行政许可",
   customers: "客户",
+  recruitmentRecords: "招聘信息",
+  qualificationCertificates: "资质证书",
 };
 const BASIC_MODULE_KEYS: RiskbirdPagedModuleKey[] = [
   "shareholders",
@@ -79,6 +85,8 @@ const BUSINESS_MODULE_KEYS: RiskbirdPagedModuleKey[] = [
   "biddingRecords",
   "administrativeLicenses",
   "customers",
+  "recruitmentRecords",
+  "qualificationCertificates",
 ];
 
 export function extractRiskbirdV2Fields(
@@ -99,6 +107,8 @@ export function extractRiskbirdV2Fields(
   const biddingRecords = extractBiddingRecords(tables);
   const administrativeLicenses = extractAdministrativeLicenses(tables);
   const customers = extractCustomers(tables);
+  const recruitmentRecords = extractRecruitmentRecords(tables);
+  const qualificationCertificates = extractQualificationCertificates(tables);
   const annualReportLinks = extractAnnualReportLinks(document);
   const creditCode =
     extractValueByLabel(document, ["统一社会信用代码"]) || pageText.match(/统一社会信用代码[：:\s]*([0-9A-Z]{18})/)?.[1] || null;
@@ -129,6 +139,8 @@ export function extractRiskbirdV2Fields(
     biddingRecords,
     administrativeLicenses,
     customers,
+    recruitmentRecords,
+    qualificationCertificates,
     annualReportLinks,
     partners,
     moduleStatus: {
@@ -142,6 +154,8 @@ export function extractRiskbirdV2Fields(
       biddingRecords: statusOf(biddingRecords.length, "招投标"),
       administrativeLicenses: statusOf(administrativeLicenses.length, "行政许可"),
       customers: statusOf(customers.length, "客户"),
+      recruitmentRecords: statusOf(recruitmentRecords.length, "招聘信息"),
+      qualificationCertificates: statusOf(qualificationCertificates.length, "资质证书"),
       annualReportLinks: statusOf(annualReportLinks.length, "企业年报"),
     },
   };
@@ -203,7 +217,7 @@ export async function collectRiskbirdBusinessInfo(
       );
     }
     if (!box) {
-      const status = moduleStatusWithoutContainer(label, menu, rendered);
+      const status = moduleStatusWithoutContainer(label, menu, rendered || !menu);
       results[key] = { items: [], status };
       if (shouldWarnForCoverage(status)) {
         warnings.push(describeCoverageGap(label, status));
@@ -233,11 +247,15 @@ export async function collectRiskbirdBusinessInfo(
       biddingRecords: results.biddingRecords?.items as BiddingRecord[] | undefined,
       administrativeLicenses: results.administrativeLicenses?.items as AdministrativeLicense[] | undefined,
       customers: results.customers?.items as CustomerRecord[] | undefined,
+      recruitmentRecords: results.recruitmentRecords?.items as RecruitmentRecord[] | undefined,
+      qualificationCertificates: results.qualificationCertificates?.items as QualificationCertificate[] | undefined,
       annualReportLinks,
       moduleStatus: {
         biddingRecords: results.biddingRecords!.status,
         administrativeLicenses: results.administrativeLicenses!.status,
         customers: results.customers!.status,
+        recruitmentRecords: results.recruitmentRecords!.status,
+        qualificationCertificates: results.qualificationCertificates!.status,
         annualReportLinks: annualStatus,
       },
     },
@@ -511,6 +529,26 @@ function detectModuleKey(tables: TableData[]): RiskbirdPagedModuleKey | null {
   if (
     has(
       (headers) =>
+        findHeader(headers, [/招聘职位/]) >= 0 &&
+        (findHeader(headers, [/发布日期/]) >= 0 || findHeader(headers, [/薪资/]) >= 0),
+    )
+  ) {
+    return "recruitmentRecords";
+  }
+  if (
+    has(
+      (headers) =>
+        (findHeader(headers, [/证书编号/]) >= 0 || findHeader(headers, [/证书名称|认证项目/]) >= 0) &&
+        (findHeader(headers, [/发证机构/]) >= 0 ||
+          findHeader(headers, [/证书状态/]) >= 0 ||
+          findHeader(headers, [/认证项目/]) >= 0),
+    )
+  ) {
+    return "qualificationCertificates";
+  }
+  if (
+    has(
+      (headers) =>
         findHeader(headers, [/许可文件编号|证书编号|许可证编号/]) >= 0 &&
         findHeader(headers, [/许可文件名称|证书名称/]) >= 0,
     )
@@ -664,6 +702,10 @@ function extractModuleRows(document: Document, container: Element, key: Riskbird
       return extractAdministrativeLicenses(tables);
     case "customers":
       return extractCustomers(tables);
+    case "recruitmentRecords":
+      return extractRecruitmentRecords(tables);
+    case "qualificationCertificates":
+      return extractQualificationCertificates(tables);
     default:
       return [];
   }
@@ -696,6 +738,10 @@ function moduleDedupeKey(key: RiskbirdPagedModuleKey, item: unknown): string {
       return `${row.certificateNo ?? ""}|${row.name ?? ""}`;
     case "customers":
       return `${row.customerName ?? ""}|${row.date ?? ""}`;
+    case "recruitmentRecords":
+      return `${row.position ?? ""}|${row.publishDate ?? ""}|${row.location ?? ""}|${row.salary ?? ""}`;
+    case "qualificationCertificates":
+      return `${row.certificateNo ?? ""}|${row.name ?? ""}`;
     default:
       return "";
   }
@@ -715,6 +761,10 @@ function moduleDates(key: RiskbirdPagedModuleKey, item: unknown): string[] {
     case "biddingRecords":
     case "customers":
       return value("date");
+    case "recruitmentRecords":
+      return value("publishDate");
+    case "qualificationCertificates":
+      return [...value("issueDate"), ...value("validTo")];
     default:
       return [];
   }
@@ -1675,6 +1725,9 @@ function extractAnnouncementIdFromUrl(url: string | null | undefined): string | 
 function extractAdministrativeLicenses(tables: TableData[]): AdministrativeLicense[] {
   const results: AdministrativeLicense[] = [];
   for (const table of tables) {
+    if (table.headers.some((header) => /发证机构|证书状态|认证项目/.test(header))) {
+      continue;
+    }
     const certIndex = findHeader(table.headers, [/许可文件编号|证书编号|许可证编号/]);
     const nameIndex = findHeader(table.headers, [/许可文件名称|证书名称/]);
     if (certIndex < 0 || nameIndex < 0) {
@@ -1729,6 +1782,84 @@ function extractCustomers(tables: TableData[]): CustomerRecord[] {
     }
   }
   return dedupeBy(results, (item) => `${item.customerName}|${item.date ?? ""}`);
+}
+
+function extractRecruitmentRecords(tables: TableData[]): RecruitmentRecord[] {
+  const results: RecruitmentRecord[] = [];
+  for (const table of tables) {
+    const positionIndex = findHeader(table.headers, [/招聘职位/]);
+    if (positionIndex < 0) {
+      continue;
+    }
+    const dateIndex = findHeader(table.headers, [/发布日期/]);
+    const salaryIndex = findHeader(table.headers, [/薪资/]);
+    const experienceIndex = findHeader(table.headers, [/职位经验|经验要求/]);
+    const locationIndex = findHeader(table.headers, [/办公地点|工作地点|办公地址/]);
+    const contentIndex = findHeader(table.headers, [/^内容$/]);
+    for (const row of table.rows) {
+      const position = cellValue(row, positionIndex);
+      if (!position) {
+        continue;
+      }
+      const publishDate = cellValue(row, dateIndex);
+      const salary = cellValue(row, salaryIndex);
+      const experience = cellValue(row, experienceIndex);
+      const location = cellValue(row, locationIndex);
+      const content = cellValue(row, contentIndex);
+      results.push({
+        position,
+        publishDate,
+        salary,
+        experience,
+        location,
+        content,
+        rawText: [position, publishDate ?? "-", salary ?? "-", experience ?? "-", location ?? "-", content ?? "-"].join(" | "),
+      });
+    }
+  }
+  return dedupeBy(results, (item) => `${item.position}|${item.publishDate ?? ""}|${item.location ?? ""}|${item.salary ?? ""}`);
+}
+
+function extractQualificationCertificates(tables: TableData[]): QualificationCertificate[] {
+  const results: QualificationCertificate[] = [];
+  for (const table of tables) {
+    const certIndex = findHeader(table.headers, [/证书编号|证书号/]);
+    const nameIndex = findHeader(table.headers, [/证书名称|认证项目/]);
+    if (certIndex < 0 && nameIndex < 0) {
+      continue;
+    }
+    const typeIndex = findHeader(table.headers, [/认证项目|证书类型/]);
+    const authorityIndex = findHeader(table.headers, [/发证机构/]);
+    const statusIndex = findHeader(table.headers, [/证书状态/]);
+    const issueIndex = findHeader(table.headers, [/发证日期/]);
+    const validIndex = findHeader(table.headers, [/有效期至/]);
+    const contentIndex = findHeader(table.headers, [/^内容$/]);
+    for (const row of table.rows) {
+      const certificateNo = cellValue(row, certIndex) ?? "";
+      const name = cellValue(row, nameIndex);
+      if (!certificateNo && !name) {
+        continue;
+      }
+      const certificationType = cellValue(row, typeIndex);
+      const authority = cellValue(row, authorityIndex);
+      const status = cellValue(row, statusIndex);
+      const issueDate = cellValue(row, issueIndex);
+      const validTo = cellValue(row, validIndex);
+      const content = cellValue(row, contentIndex);
+      results.push({
+        certificateNo,
+        name,
+        certificationType,
+        authority,
+        status,
+        issueDate,
+        validTo,
+        content,
+        rawText: [certificateNo || "-", name ?? "-", certificationType ?? "-", authority ?? "-", status ?? "-", issueDate ?? "-", validTo ?? "-", content ?? "-"].join(" | "),
+      });
+    }
+  }
+  return dedupeBy(results, (item) => `${item.certificateNo}|${item.name ?? ""}`);
 }
 
 function extractExecutivesFromTables(tables: TableData[]): Array<{ name: string; role: string | null }> {

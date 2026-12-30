@@ -175,6 +175,42 @@ describe("riskbird V2 module extraction", () => {
     expect(bid?.rawText).toContain("投标方");
     expect(bid?.rawText).toContain("2024-04-20");
   });
+
+  it("extracts recruitment postings and qualification certificates without confusing them with administrative licenses", () => {
+    const dom = new JSDOM(
+      `
+      <table>
+        <thead><tr><th>序号</th><th>招聘职位</th><th>发布日期</th><th>薪资</th><th>职位经验</th><th>办公地点</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>高级食品研发工程师</td><td>2024-05-01</td><td>面议</td><td>3年</td><td>河南省漯河市经济技术开发区</td><td>联系电话 13800001234</td></tr>
+        </tbody>
+      </table>
+      <table>
+        <thead><tr><th>序号</th><th>证书编号</th><th>证书名称/认证项目</th><th>发证机构</th><th>证书状态</th><th>发证日期</th><th>有效期至</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>CERT-001</td><td>食品生产资质</td><td>某认证机构</td><td>有效</td><td>2024-01-01</td><td>2027-01-01</td><td>认证范围</td></tr>
+        </tbody>
+      </table>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    const fields = extractRiskbirdV2Fields(document, document.body.textContent ?? "", null, []);
+
+    expect(fields.recruitmentRecords?.[0]).toMatchObject({
+      position: "高级食品研发工程师",
+      publishDate: "2024-05-01",
+      location: "河南省漯河市经济技术开发区",
+    });
+    expect(fields.recruitmentRecords?.[0].rawText).toContain("13800001234");
+    expect(fields.qualificationCertificates?.[0]).toMatchObject({
+      certificateNo: "CERT-001",
+      name: "食品生产资质",
+      authority: "某认证机构",
+      status: "有效",
+    });
+    expect(fields.administrativeLicenses).toEqual([]);
+  });
 });
 
 describe("Riskbird business-information tab supplement", () => {

@@ -10,7 +10,7 @@
 |---|---|---|---|
 | ID01 | 同统一社会信用代码/主体重复采集去重 | 采集 USCC；session 按 id/sourceUrl/统一社会信用代码去重（不同 URL/id/曾用名同码合并更新）；session.test | ✅（曾用名独立历史追踪未做） |
 | P01 | 法定代表人/负责人姓名完全一致强命中 | comparator legalRepresentative；comparator.test | ✅ |
-| P02 | 任意当前职务同名强命中（含法人/董事/监事/经理/财务/联络员/股东/实控/分支负责人等） | comparePeople：legal/executives/shareholders(剔除法人机构)/实控人/受益所有人/受益股东/分支负责人/合伙人 | 🟡 核心已测，分支/合伙人未单测 |
+| P02 | 任意当前职务同名强命中（含法人/董事/监事/经理/财务/联络员/股东/实控/分支负责人等） | comparePeople：legal/executives/shareholders(剔除法人机构)/实控人/受益所有人/受益股东/分支负责人/合伙人；comparator.test 补齐分支负责人/合伙人与对方董监高/股东同名匹配 | ✅ |
 | P03 | 同一人多职务全部保留、N 家企业 | collectPeople 保留全部职务；historical 区间多角色合并；samePersonName 去重匹配逻辑 | ✅ |
 | P04 | 共同人员比例/核心团队 | v2Rules.analyzeCommonPersonnelTeam：仅在两企业 `moduleStatus.executives.state=loaded`、`collected>=expected` 且无缺失字段、名单非空时统计共同姓名数及占较小团队比例（≥2人或占比≥50%输出 suspicious 辅助证据 commonPersonnelTeam，ruleId=P04）；partial/timeout/旧记录未证实完整性时不计算；该辅助线索不参与风险加权；v2Rules.test 覆盖完整/缺失/部分/未证实名单 | ✅ |
 | P05 | 同名精确命中不要求身份 ID；同姓/拼音不命中 | legal/samePersonName 精确匹配；identityStatus=name_exact；测试覆盖 | ✅ |
@@ -88,8 +88,8 @@
 | B03 | 招投标公开联系人跨企业重合 | 未抓公告详情联系人 | ❌ |
 | B04 | 共同专利/软著/商标/许可转让 | 未提取知识产权表 | ❌ |
 | B05 | 专利发明人/技术骨干重合 | 未实现 | ❌ |
-| B06 | 行政许可/资质证书编号重复/持证人员流动 | administrativeLicenses + commonLicense 相同证书号 suspicious；sourceRefs 保留经营信息-行政许可模块、原始许可记录、年份；v2Rules.test | 🟡 仅编号重复，人员流动未做 |
-| B07 | 招聘联系方式/地址/职位相似 | 未提取招聘数据 | ❌ |
+| B06 | 行政许可/资质证书编号重复/持证人员流动 | administrativeLicenses + qualificationCertificates 分别提取并防误归；commonLicense 覆盖相同行政许可证号及相同资质证书号 suspicious，sourceRefs 保留对应模块/原始记录/年份并提示核实证书主体与有效期；持证人员流动仍未实现 | 🟡 证书编号重复已做，人员流动未做 |
+| B07 | 招聘联系方式/地址/职位相似 | recruitmentRecords 提取（职位/发布日期/薪资/经验/办公地点/内容）并分页；commonRecruitment：招聘电话/邮箱一致或同非通用办公地点且职位相同/包含（排除普工等通用岗位）为 suspicious 弱辅助；refs 保留模块/原始招聘行/年份；含通用岗位负例 | ✅ 代码+自动化测试，真实招聘表待浏览器复验 |
 | B08 | 网站/域名/ICP/公众号/店铺主体交叉 | 未提取 | ❌ |
 | B09 | 共用网站/集团兄弟/联合体/渠道 | 未实现 | ❌ |
 | B10 | 共同担保/质押/动产抵押/融资关系 | 未提取 | ❌ |

@@ -329,4 +329,37 @@ describe("compareCompanies", () => {
     expect(hit?.description).toContain("成立于2024-06-01");
     expect(hit?.description).toContain("需核实");
   });
+
+  it("matches branch managers and partners as current-person clues under P02", () => {
+    const first = company({
+      id: "branch-a",
+      companyName: "分支关系甲公司",
+      legalRepresentative: "法人甲",
+      phones: ["13800002001"],
+      email: "branch-a@example.cn",
+      address: "河南省甲市甲区甲路1号",
+      branches: [{ name: "甲公司第一分公司", manager: "吴九", establishmentDate: "2020-01-01", status: "在营" }],
+      partners: [{ name: "赵十", role: "普通合伙人", ratioText: null }],
+    });
+    const second = company({
+      id: "branch-b",
+      companyName: "关系乙有限公司",
+      legalRepresentative: "法人乙",
+      phones: ["13800002002"],
+      email: "branch-b@example.cn",
+      address: "河南省乙市乙区乙路2号",
+      executives: [{ name: "吴九", role: "执行董事" }],
+      shareholders: ["赵十"],
+    });
+
+    const result = compareCompanies([first, second], 9002);
+    const samePerson = result.evidence.filter((item) => item.kind === "samePersonName");
+    const managerHit = samePerson.find((item) => item.matchedValue === "吴九");
+    const partnerHit = samePerson.find((item) => item.matchedValue === "赵十");
+
+    expect(managerHit?.description).toContain("分支机构负责人");
+    expect(managerHit?.description).toContain("执行董事");
+    expect(partnerHit?.description).toContain("普通合伙人");
+    expect(partnerHit?.description).toContain("股东");
+  });
 });

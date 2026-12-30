@@ -14,6 +14,8 @@ const MODULE_LABELS: Record<string, string> = {
   biddingRecords: "招投标",
   administrativeLicenses: "行政许可",
   customers: "客户",
+  recruitmentRecords: "招聘信息",
+  qualificationCertificates: "资质证书",
   annualReportLinks: "企业年报",
   changeRecords: "变更信息",
 };

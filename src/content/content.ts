@@ -90,6 +90,16 @@ function applyCaptureFields(capture: CompanyCapture, fields: Partial<CompanyCapt
     status.administrativeLicenses,
   );
   capture.customers = preferCollected(capture.customers, fields.customers, status.customers);
+  capture.recruitmentRecords = preferCollected(
+    capture.recruitmentRecords,
+    fields.recruitmentRecords,
+    status.recruitmentRecords,
+  );
+  capture.qualificationCertificates = preferCollected(
+    capture.qualificationCertificates,
+    fields.qualificationCertificates,
+    status.qualificationCertificates,
+  );
   capture.annualReportLinks = preferCollected(
     capture.annualReportLinks,
     fields.annualReportLinks,

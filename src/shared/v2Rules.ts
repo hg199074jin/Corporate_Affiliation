@@ -4,6 +4,8 @@ import type {
   CompanyCapture,
   AdministrativeLicense,
   BiddingRecord,
+  QualificationCertificate,
+  RecruitmentRecord,
   EvidenceItem,
   EvidenceKind,
   EvidenceSourceRef,
@@ -366,7 +368,204 @@ export function analyzePublicEvents(first: CompanyCapture, second: CompanyCaptur
     });
   }
 
+  const firstQualifications = new Map(
+    (first.qualificationCertificates ?? [])
+      .filter((item) => Boolean(item.certificateNo))
+      .map((item) => [item.certificateNo, item]),
+  );
+  for (const qualification of second.qualificationCertificates ?? []) {
+    if (!qualification.certificateNo) {
+      continue;
+    }
+    const other = firstQualifications.get(qualification.certificateNo);
+    if (!other) {
+      continue;
+    }
+    drafts.push({
+      kind: "commonLicense",
+      strength: "suspicious",
+      riskLevel: "low",
+      fieldLabel: "相同资质/行政许可证书编号",
+      matchedValue: qualification.certificateNo,
+      originalValues: [other.name ?? "", qualification.name ?? ""],
+      normalizedValues: [qualification.certificateNo],
+      description: `两家企业出现相同资质/许可证书编号：${qualification.certificateNo}（${other.name ?? "-"} / ${qualification.name ?? "-"}）；请核实证书主体、证书状态、有效期及是否同一资质，不能仅凭编号相同认定共用资质`,
+      ruleId: "B06",
+      riskPriority: "L",
+      identityStatus: "certificate_no_exact",
+      evidenceConfidence: "medium",
+      relationType: "same_qualification_certificate",
+      asOfPurchaseStatus: "unknown",
+      originalText: `${qualificationRawText(other)} / ${qualificationRawText(qualification)}`,
+      sourceRefs: [
+        buildQualificationSourceRef(first, other),
+        buildQualificationSourceRef(second, qualification),
+      ],
+    });
+  }
+
+  const recruitmentDraft = analyzeRecruitmentPublicInfo(first, second);
+  if (recruitmentDraft) {
+    drafts.push(recruitmentDraft);
+  }
+
   return dedupeDrafts(drafts);
+}
+
+function analyzeRecruitmentPublicInfo(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {
+  let best: { score: number; other: RecruitmentRecord; item: RecruitmentRecord; reasons: string[] } | null = null;
+  for (const other of first.recruitmentRecords ?? []) {
+    for (const item of second.recruitmentRecords ?? []) {
+      const reasons: string[] = [];
+      let score = 0;
+      const firstContacts = recruitmentContactTokens(other);
+      const secondContacts = recruitmentContactTokens(item);
+      const sharedPhones = firstContacts.phones.filter((phone) => secondContacts.phones.includes(phone));
+      const sharedEmails = firstContacts.emails.filter((email) => secondContacts.emails.includes(email));
+      if (sharedPhones.length > 0) {
+        reasons.push(`招聘信息中联系电话一致（${sharedPhones[0]}）`);
+        score += 3;
+      }
+      if (sharedEmails.length > 0) {
+        reasons.push(`招聘信息中邮箱一致（${sharedEmails[0]}）`);
+        score += 3;
+      }
+      const firstLocation = normalizeRecruitmentText(other.location);
+      const secondLocation = normalizeRecruitmentText(item.location);
+      const locationMatch =
+        Boolean(firstLocation) &&
+        firstLocation === secondLocation &&
+        firstLocation.length >= 4 &&
+        !/^(不限|全国|远程|面议|多地|若干|多个)$/.test(firstLocation);
+      const positionsSimilar = recruitmentPositionsSimilar(other.position, item.position);
+      if (locationMatch && positionsSimilar) {
+        reasons.push(`办公地点一致（${item.location}）且招聘职位相同或高度相近（${other.position} / ${item.position}）`);
+        score += 2;
+      }
+      if (score > 0 && (!best || score > best.score)) {
+        best = { score, other, item, reasons };
+      }
+    }
+  }
+  if (!best) {
+    return null;
+  }
+  const { other, item, reasons } = best;
+  return {
+    kind: "commonRecruitment",
+    strength: "suspicious",
+    riskLevel: "low",
+    fieldLabel: "招聘信息相似（辅助）",
+    matchedValue: item.position,
+    originalValues: [recruitmentRawText(other), recruitmentRawText(item)],
+    normalizedValues: [`${normalizeRecruitmentText(other.location)}|${normalizeRecruitmentText(other.position)}|${normalizeRecruitmentText(item.position)}`],
+    description: `两家企业公开招聘信息存在相似点：${reasons.join("；")}。公开招聘信息相同或相近可能来自共享招聘渠道、办公地或岗位类型，仅作弱辅助线索，需核实实际招聘主体与联系方式，不单独推定关联或违法`,
+    ruleId: "B07",
+    riskPriority: "L",
+    identityStatus: "recruitment_text_similarity",
+    evidenceConfidence: "low",
+    relationType: "similar_recruitment_posting",
+    asOfPurchaseStatus: "unknown",
+    originalText: `${recruitmentRawText(other)} / ${recruitmentRawText(item)}`,
+    sourceRefs: [
+      buildRecruitmentSourceRef(first, other),
+      buildRecruitmentSourceRef(second, item),
+    ],
+  };
+}
+
+function normalizeRecruitmentText(value: string | null | undefined): string {
+  return (value ?? "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+}
+
+function recruitmentContactTokens(record: RecruitmentRecord): { phones: string[]; emails: string[] } {
+  const text = [record.position, record.content, record.rawText].filter(Boolean).join(" ");
+  const phones = (text.match(/(?:\+?86[-\s]?)?1[3-9]\d{9}|0\d{2,3}[-\s]?\d{7,8}/g) ?? []).map((value) =>
+    value.replace(/\D/g, ""),
+  );
+  const emails = (text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) ?? []).map((value) => value.toLowerCase());
+  return { phones: Array.from(new Set(phones)), emails: Array.from(new Set(emails)) };
+}
+
+function recruitmentPositionsSimilar(firstPosition: string, secondPosition: string): boolean {
+  const clean = (value: string): string =>
+    value
+      .normalize("NFKC")
+      .replace(/[（(].*?[)）]/g, "")
+      .replace(/\s+/g, "")
+      .toLowerCase();
+  const first = clean(firstPosition);
+  const second = clean(secondPosition);
+  const generic = /^(普工|操作工|保安|保洁员?|司机|销售|会计|文员|客服|店员|厨师|经理|主管|业务员)$/;
+  if (!first || !second || generic.test(first) || generic.test(second)) {
+    return false;
+  }
+  if (first === second) {
+    return first.length >= 3;
+  }
+  const shorter = first.length <= second.length ? first : second;
+  const longer = first.length <= second.length ? second : first;
+  return shorter.length >= 3 && longer.includes(shorter);
+}
+
+function qualificationRawText(item: QualificationCertificate): string {
+  return (
+    item.rawText ??
+    [
+      item.certificateNo,
+      item.name ?? "证书名称未披露",
+      item.certificationType ?? "认证项目未披露",
+      item.authority ?? "发证机构未披露",
+      item.status ?? "证书状态未披露",
+      item.issueDate ?? "发证日期未披露",
+      item.validTo ?? "有效期至未披露",
+      item.content ?? "内容未披露",
+    ].join(" | ")
+  );
+}
+
+function buildQualificationSourceRef(company: CompanyCapture, item: QualificationCertificate) {
+  return {
+    companyId: company.id,
+    url: company.sourceUrl,
+    section: "经营信息-资质证书",
+    module: "经营信息-资质证书",
+    capturedAt: company.capturedAt,
+    rawText: qualificationRawText(item),
+    announcementId: null,
+    announcementUrl: null,
+    historicalYear: yearFromDateText(item.issueDate),
+    recordLabel: `${item.certificateNo || "证书编号未披露"}｜${item.name ?? "证书名称未披露"}｜${item.status ?? "状态未披露"}`,
+  };
+}
+
+function recruitmentRawText(item: RecruitmentRecord): string {
+  return (
+    item.rawText ??
+    [
+      item.position,
+      item.publishDate ?? "发布日期未披露",
+      item.salary ?? "薪资未披露",
+      item.experience ?? "经验未披露",
+      item.location ?? "办公地点未披露",
+      item.content ?? "内容未披露",
+    ].join(" | ")
+  );
+}
+
+function buildRecruitmentSourceRef(company: CompanyCapture, item: RecruitmentRecord) {
+  return {
+    companyId: company.id,
+    url: company.sourceUrl,
+    section: "经营信息-招聘信息",
+    module: "经营信息-招聘信息",
+    capturedAt: company.capturedAt,
+    rawText: recruitmentRawText(item),
+    announcementId: null,
+    announcementUrl: null,
+    historicalYear: yearFromDateText(item.publishDate),
+    recordLabel: `${item.publishDate ?? "发布日期未披露"}｜${item.position}｜${item.location ?? "办公地点未披露"}`,
+  };
 }
 
 function biddingAnnouncementKey(item: BiddingRecord): string | null {

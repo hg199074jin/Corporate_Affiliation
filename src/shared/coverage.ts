@@ -32,6 +32,24 @@ export const CAPTURE_STATE_LABELS: Record<string, string> = {
   unknown: "状态未知",
 };
 
+export const CORE_COVERAGE_MODULES: ReadonlySet<string> = new Set([
+  "shareholders",
+  "executives",
+  "actualControllers",
+  "beneficialOwners",
+  "beneficialShareholders",
+  "changeRecords",
+  "outboundInvestments",
+  "branches",
+  "groupAffiliations",
+  "biddingRecords",
+  "administrativeLicenses",
+  "customers",
+  "annualReportLinks",
+  "recruitmentRecords",
+  "qualificationCertificates",
+]);
+
 export function formatModuleLabel(moduleName: string): string {
   return MODULE_LABELS[moduleName] ?? moduleName;
 }
@@ -40,11 +58,17 @@ export function formatCaptureState(state: string): string {
   return CAPTURE_STATE_LABELS[state] ?? state;
 }
 
-export function isCoverageGap(status: ModuleCaptureStatus): boolean {
+export function isCoverageGap(status: ModuleCaptureStatus, moduleName?: string): boolean {
   if (["partial", "timeout", "restricted", "error", "missing", "unvisited"].includes(status.state)) {
     return true;
   }
-  return status.state === "unknown" && status.expected !== null && status.expected > 0;
+  if (status.state === "unknown") {
+    if (status.expected !== null && status.expected > 0) {
+      return true;
+    }
+    return Boolean(moduleName && CORE_COVERAGE_MODULES.has(moduleName));
+  }
+  return false;
 }
 
 export function formatModuleCoverage(moduleName: string, status: ModuleCaptureStatus): string {
@@ -66,7 +90,9 @@ export function formatModuleCoverage(moduleName: string, status: ModuleCaptureSt
 }
 
 export function buildCompanyCoverageWarning(company: CompanyCapture): string | null {
-  const entries = Object.entries(company.moduleStatus ?? {}).filter(([, status]) => isCoverageGap(status));
+  const entries = Object.entries(company.moduleStatus ?? {}).filter(([moduleName, status]) =>
+    isCoverageGap(status, moduleName),
+  );
   if (entries.length === 0) {
     return null;
   }

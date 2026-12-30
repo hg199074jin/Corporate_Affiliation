@@ -75,6 +75,12 @@ export interface ProjectAnalysis {
   synchronizedChanges: Array<{ batchId: string; batchName: string; item: string; companyNames: string[]; dates: string[] }>;
   purchaseStatusCounts: Record<PurchaseValidity, number>;
   purchaseFindings: ProjectPurchaseFinding[];
+  suspectedDuplicateBatches: Array<{
+    procurementDate: string;
+    batchIds: string[];
+    batchNames: string[];
+    companyNames: string[];
+  }>;
   exclusionCount: number;
 }
 
@@ -181,6 +187,10 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
     unknown: 0,
   };
   const purchaseFindings: ProjectPurchaseFinding[] = [];
+  const duplicateSuspicion = new Map<
+    string,
+    { procurementDate: string; batchIds: string[]; batchNames: string[]; companyNames: string[] }
+  >();
   const registry = buildSubjectRegistry(project.records);
   const recordsById = new Map(project.records.map((item) => [item.id, item]));
   const seenBatches = new Set<string>();
@@ -231,6 +241,21 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
       .sort((left, right) => left.key.localeCompare(right.key));
     const names = uniqueSubjects.map((item) => item.name);
     const comboKey = uniqueSubjects.map((item) => item.key).join("|");
+    if (batchProcurementDate && uniqueSubjects.length > 0) {
+      const suspicionKey = `${batchProcurementDate}|${comboKey}`;
+      const group =
+        duplicateSuspicion.get(suspicionKey) ?? {
+          procurementDate: batchProcurementDate,
+          batchIds: [],
+          batchNames: [],
+          companyNames: names,
+        };
+      if (!group.batchIds.includes(batch.id)) {
+        group.batchIds.push(batch.id);
+        group.batchNames.push(batch.name);
+      }
+      duplicateSuspicion.set(suspicionKey, group);
+    }
     if (comboKey) {
       const existing = comboMap.get(comboKey) ?? { companyNames: names, count: 0 };
       existing.count += 1;
@@ -343,6 +368,9 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
     synchronizedChanges,
     purchaseStatusCounts,
     purchaseFindings,
+    suspectedDuplicateBatches: Array.from(duplicateSuspicion.values()).filter(
+      (group) => group.batchIds.length >= 2,
+    ),
     exclusionCount: project.exclusions.length,
   };
 }
@@ -502,12 +530,13 @@ function resolveBatchSubjects(
 
 function batchLogicalKey(subjects: ResolvedBatchSubjects, batch: ProjectBatch): string {
   const date = normalizeDate(batch.procurementDate);
+  const businessName = (batch.name ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
   const subjectPart = subjects.keys.length > 0 ? [...subjects.keys].sort().join("|") : "";
-  if (date && subjectPart) {
-    return `date:${date}|subjects:${subjectPart}`;
+  if (date && subjectPart && businessName) {
+    return `name:${businessName}|date:${date}|subjects:${subjectPart}`;
   }
   const recordPart = [...batch.recordIds].sort().join(",");
-  return `date:${date ?? "null"}|subjects:${subjectPart}|records:${recordPart}`;
+  return `name:${businessName}|date:${date ?? "null"}|subjects:${subjectPart}|records:${recordPart}`;
 }
 
 export function classifyTiming(

@@ -19,6 +19,7 @@ import type {
   ShareholderDetail,
   ShareholderEntityType,
 } from "../shared/types";
+import { CORE_COVERAGE_MODULES } from "../shared/coverage";
 
 interface TableData {
   headers: string[];
@@ -219,21 +220,21 @@ export async function collectRiskbirdBusinessInfo(
     if (!box) {
       const status = moduleStatusWithoutContainer(label, menu, rendered || !menu);
       results[key] = { items: [], status };
-      if (shouldWarnForCoverage(status)) {
+      if (shouldWarnForCoverage(status, key)) {
         warnings.push(describeCoverageGap(label, status));
       }
       continue;
     }
     const collected = await collectPagedModule(document, box, key, menu, label, waitMs, maxPages);
     results[key] = collected;
-    if (shouldWarnForCoverage(collected.status)) {
+    if (shouldWarnForCoverage(collected.status, key)) {
       warnings.push(describeCoverageGap(label, collected.status));
     }
   }
 
   const annualReportLinks = extractAnnualReportLinks(document);
   const annualStatus = buildYearReportStatus(annualReportLinks, menuCounts.get("企业年报"), rendered);
-  if (shouldWarnForCoverage(annualStatus)) {
+  if (shouldWarnForCoverage(annualStatus, "annualReportLinks")) {
     warnings.push(describeCoverageGap("企业年报", annualStatus));
   }
 
@@ -290,20 +291,21 @@ export async function collectRiskbirdBasicPagedModules(
     if (!box) {
       const status = moduleStatusWithoutContainer(label, menu, pageRendered);
       results[key] = { items: [], status };
-      if (key !== "executives" && shouldWarnForCoverage(status)) {
+      if (key !== "executives" && shouldWarnForCoverage(status, key)) {
         warnings.push(describeCoverageGap(label, status));
       }
       continue;
     }
     const collected = await collectPagedModule(document, box, key, menu, label, waitMs, maxPages);
     results[key] = collected;
-    if (key !== "executives" && shouldWarnForCoverage(collected.status)) {
+    if (key !== "executives" && shouldWarnForCoverage(collected.status, key)) {
       warnings.push(describeCoverageGap(label, collected.status));
     }
   }
 
   let executiveItems = results.executives?.items as Array<{ name: string; role: string | null }> | undefined;
-  let executiveStatus = results.executives?.status;
+  const basicExecutiveStatus = results.executives!.status;
+  let executiveStatus: ModuleCaptureStatus = basicExecutiveStatus;
   const listed = await collectRiskbirdListedExecutives(document, waitMs, options);
   if (listed) {
     const basicItems = executiveItems ?? [];
@@ -312,19 +314,40 @@ export async function collectRiskbirdBasicPagedModules(
       (item) => `${item.name}|${item.role ?? ""}`,
     );
     executiveItems = merged;
-    if (listed.status.state === "loaded" || listed.status.state === "empty") {
+    const listedStatus = listed.status;
+    const completeState = (status: ModuleCaptureStatus): boolean =>
+      (status.state === "loaded" || status.state === "empty") &&
+      (status.expected === null || status.collected >= status.expected);
+    const basicComplete = completeState(basicExecutiveStatus);
+    const listedComplete = completeState(listedStatus);
+    const expectedValues = [basicExecutiveStatus.expected, listedStatus.expected].filter(
+      (value): value is number => value !== null,
+    );
+    const combinedExpected = expectedValues.length > 0 ? Math.max(...expectedValues) : null;
+    const combinedComplete =
+      basicComplete && listedComplete && (combinedExpected === null || merged.length >= combinedExpected);
+    const sourceSummary = `基本信息高级职员(${basicExecutiveStatus.state}，已采${basicExecutiveStatus.collected}${basicExecutiveStatus.expected !== null ? `/${basicExecutiveStatus.expected}` : ""}条) / 上市信息企业高管(${listedStatus.state}，已采${listedStatus.collected}${listedStatus.expected !== null ? `/${listedStatus.expected}` : ""}条)`;
+    if (combinedComplete) {
       executiveStatus = {
-        ...listed.status,
-        collected: listed.items.length,
-        note: `${listed.status.note ? `${listed.status.note}；` : ""}取自上市信息-企业高管，已与基本信息高级职员合并去重`,
-      };
-    } else if (listed.items.length > 0 || listed.status.state !== "unknown") {
-      executiveStatus = {
-        ...listed.status,
-        state: merged.length > 0 ? "partial" : listed.status.state,
+        state: merged.length === 0 ? "empty" : "loaded",
+        expected: combinedExpected,
         collected: merged.length,
-        note: `${listed.status.note ?? "上市信息-企业高管未完整采集"}；已保留基本信息高级职员 ${basicItems.length} 条，名单不完整，P04 不按完整名单计算`,
+        pages: null,
+        visitedPages: 0,
+        timeRange: null,
+        retryable: false,
+        note: `${sourceSummary}；两来源均已完整采集并合并去重为${merged.length}条`,
+      };
+    } else {
+      executiveStatus = {
+        state: merged.length > 0 ? "partial" : basicExecutiveStatus.state === "timeout" || listedStatus.state === "timeout" ? "timeout" : "unknown",
+        expected: combinedExpected,
+        collected: merged.length,
+        pages: null,
+        visitedPages: 0,
+        timeRange: null,
         retryable: true,
+        note: `${sourceSummary}；两来源未全部完整，已保留${merged.length}条，名单不完整，P04不按完整名单计算`,
       };
     }
   }
@@ -341,7 +364,7 @@ export async function collectRiskbirdBasicPagedModules(
   }
   if (executiveStatus) {
     moduleStatus.executives = executiveStatus;
-    if (shouldWarnForCoverage(executiveStatus)) {
+    if (shouldWarnForCoverage(executiveStatus, "executives")) {
       warnings.push(describeCoverageGap("高级职员/企业高管", executiveStatus));
     }
   }
@@ -503,12 +526,7 @@ export function readRiskbirdMenuCounts(document: Document): Map<string, Riskbird
     const match = text.match(/^(.*?)\s+(\d+\+?|\d+)$/);
     const label = match ? cleanText(match[1]) : text;
     const rawCount = match ? match[2] : null;
-    const expected =
-      rawCount && /^\d+$/.test(rawCount)
-        ? Number(rawCount)
-        : disabled && !rawCount
-          ? 0
-          : null;
+    const expected = rawCount && /^\d+$/.test(rawCount) ? Number(rawCount) : null;
     if (label) {
       counts.set(label, { expected, rawCount, disabled });
     }
@@ -1219,6 +1237,18 @@ function moduleStatusWithoutContainer(
       note: `${label}页面显示${menu.rawCount ?? menu.expected ?? "有数据"}条，但当前页签未渲染该模块，尚未取得`,
     };
   }
+  if (menu?.disabled) {
+    return {
+      state: "unknown",
+      expected: null,
+      collected: 0,
+      pages: null,
+      visitedPages: 0,
+      timeRange: null,
+      retryable: true,
+      note: `${label}菜单为不可用/未展示状态但未显示明确数字，不能确认是0条或未采集`,
+    };
+  }
   return {
     state: "unknown",
     expected: menu?.expected ?? null,
@@ -1276,12 +1306,18 @@ function buildYearReportStatus(
   };
 }
 
-function shouldWarnForCoverage(status: ModuleCaptureStatus): boolean {
+function shouldWarnForCoverage(status: ModuleCaptureStatus, moduleKey?: string): boolean {
   if (["partial", "timeout", "restricted", "error", "missing"].includes(status.state)) {
     return true;
   }
   if (status.state === "unvisited") {
     return status.expected === null || status.expected > 0;
+  }
+  if (status.state === "unknown") {
+    if (status.expected !== null && status.expected > 0) {
+      return true;
+    }
+    return Boolean(moduleKey && CORE_COVERAGE_MODULES.has(moduleKey));
   }
   return false;
 }
@@ -1667,11 +1703,8 @@ function extractBiddingRecords(tables: TableData[]): BiddingRecord[] {
       const title = cellValue(row, titleIndex);
       if (title) {
         const rowLinks = table.links?.[rowIndex] ?? [];
-        const detailUrl =
-          (contentIndex >= 0 ? rowLinks[contentIndex] : null) ??
-          rowLinks[titleIndex] ??
-          rowLinks.find((link) => Boolean(link)) ??
-          null;
+        const candidateDetailUrl = contentIndex >= 0 ? rowLinks[contentIndex] : null;
+        const detailUrl = isRiskbirdBiddingDetailUrl(candidateDetailUrl) ? candidateDetailUrl : null;
         const announcementId = extractAnnouncementIdFromUrl(detailUrl);
         const role = cellValue(row, roleIndex);
         const tenderer = cellValue(row, tendererIndex);
@@ -1707,19 +1740,21 @@ function extractAnnouncementIdFromUrl(url: string | null | undefined): string | 
   }
   try {
     const parsed = new URL(url);
-    for (const key of ["announcementId", "noticeId", "bulletinId", "bidId", "ggId", "id"]) {
-      const value = parsed.searchParams.get(key);
-      if (value) {
-        return value;
-      }
+    if (!/(^|\.)riskbird\.com$/i.test(parsed.hostname) || !/^\/detail\/bidding\/?$/.test(parsed.pathname)) {
+      return null;
     }
-    const pathMatch = parsed.pathname.match(
-      /\/(?:bidding|bid|announcement|notice|bulletin|tender)\/([A-Za-z0-9_-]{4,})/i,
-    );
-    return pathMatch?.[1] ?? null;
+    const value = parsed.searchParams.get("id")?.trim();
+    if (!value || !/^[A-Za-z0-9_-]{4,}$/.test(value)) {
+      return null;
+    }
+    return `bidding:${value}`;
   } catch {
     return null;
   }
+}
+
+function isRiskbirdBiddingDetailUrl(url: string | null | undefined): url is string {
+  return Boolean(extractAnnouncementIdFromUrl(url));
 }
 
 function extractAdministrativeLicenses(tables: TableData[]): AdministrativeLicense[] {

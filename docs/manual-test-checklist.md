@@ -5,7 +5,7 @@
 
 ## 0. 加载与启动
 
-- [ ] 扩展在 `chrome://extensions/` 列表中显示为「企业关联比对 v2.0.9」，无报错。
+- [ ] 扩展在 `chrome://extensions/` 列表中显示为「企业关联比对 v2.0.10」，无报错。
 - [ ] 工具栏出现「企业关联比对」图标。
 - [ ] 任意打开新标签，点击图标后弹出侧边栏。
 
@@ -92,7 +92,7 @@
 
 ## 8. 开发者回归
 
-- [ ] `npm test` 全部通过（161 个用例）。
+- [ ] `npm test` 全部通过（169 个用例）。
 - [ ] `npm run typecheck` 无错误。
 - [ ] `npm run build` 生成 `dist/` 完整产物。
 - [ ] 风鸟页面 DOM 变化后，仅需调整 `src/content/riskbirdSelectors.ts` 与 `riskbirdExtractor.ts`，无需改动 `src/shared/` 与 `src/background/`。

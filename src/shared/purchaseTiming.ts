@@ -91,6 +91,13 @@ function companyPersonState(
     if (!afterStart || !beforeEnd) {
       continue;
     }
+    if (interval.endDate === null) {
+      const captureDate = capturedOn(company);
+      if (!captureDate || purchaseDate > captureDate) {
+        possible = interval;
+        continue;
+      }
+    }
     if (interval.startDate !== null) {
       return { state: "active", interval };
     }
@@ -100,6 +107,20 @@ function companyPersonState(
     return { state: "possible", interval: possible };
   }
   return { state: "inactive" };
+}
+
+function historyCoverageIncomplete(company: CompanyCapture): string | null {
+  const status = company.moduleStatus?.changeRecords;
+  if (!status) {
+    return "未记录变更信息采集覆盖状态";
+  }
+  if (status.state === "loaded" || status.state === "empty") {
+    if (status.expected !== null && status.collected < status.expected) {
+      return `变更信息已采${status.collected}/${status.expected}条，仍不完整`;
+    }
+    return null;
+  }
+  return `变更信息状态为${status.state}，已采${status.collected}${status.expected !== null ? `/${status.expected}` : ""}条`;
 }
 
 function evaluateRoleEvidence(
@@ -165,30 +186,56 @@ export function evaluateEvidenceAtPurchase(
       effectivePeriod: evidence.effectivePeriod ?? null,
     };
   }
-  const targetCompanies = evidence.companyIds
-    .map((companyId) => companies.find((company) => company.id === companyId))
-    .filter((company): company is CompanyCapture => Boolean(company));
-  if (targetCompanies.length === 0) {
+  const targetCompanies = evidence.companyIds.map((companyId) =>
+    companies.find((company) => company.id === companyId),
+  );
+  if (targetCompanies.length === 0 || targetCompanies.some((company) => !company)) {
     return {
       status: "unknown",
-      note: "缺少对应企业采集快照，采购时点有效性待核实",
+      note: "部分或全部涉及企业采集快照缺失，无法完整评估采购时点有效性，待核实",
       effectivePeriod: evidence.effectivePeriod ?? null,
     };
   }
-  const captureDates = targetCompanies.map(capturedOn);
+  const completeCompanies = targetCompanies as CompanyCapture[];
+  const captureDates = completeCompanies.map(capturedOn);
   const sameDaySnapshot =
-    captureDates.length === targetCompanies.length &&
+    captureDates.length === completeCompanies.length &&
     captureDates.every((date) => date !== null) &&
     captureDates.every((date) => date === purchaseDate);
-  if (sameDaySnapshot) {
-    return {
-      status: "valid",
-      note: `采集日与采购日均为${purchaseDate}，当前页面快照可作为当日筛查依据（仍以公示信息为准）`,
-      effectivePeriod: evidence.effectivePeriod ?? null,
-    };
-  }
+
   if (ROLE_BASED_KINDS.has(evidence.kind)) {
-    return evaluateRoleEvidence(evidence, targetCompanies, purchaseDate);
+    let evaluation = evaluateRoleEvidence(evidence, completeCompanies, purchaseDate);
+    const historicalKind =
+      evidence.kind === "historicalOverlap" ||
+      evidence.kind === "historicalOverlapPossible" ||
+      evidence.kind === "historicalSequential";
+    if (!historicalKind && sameDaySnapshot && evaluation.status !== "sequential") {
+      return {
+        status: "valid",
+        note: `采集日与采购日均为${purchaseDate}，当前页面显示双方均存在该人员信息，可作为当日筛查快照（仍以公示信息为准）`,
+        effectivePeriod: evaluation.effectivePeriod ?? evidence.effectivePeriod ?? null,
+      };
+    }
+    if (evaluation.status === "valid" || evaluation.status === "sequential") {
+      const incomplete = completeCompanies
+        .map((company) => ({ company, reason: historyCoverageIncomplete(company) }))
+        .find((item) => item.reason);
+      if (incomplete) {
+        if (evaluation.status === "valid") {
+          return {
+            status: "possible",
+            note: `${incomplete.company.companyName}：${incomplete.reason}；历史变更公示不完整，缺失变更可能影响任职/持股区间，不能证明采购日持续有效，待核实`,
+            effectivePeriod: evaluation.effectivePeriod,
+          };
+        }
+        return {
+          status: "unknown",
+          note: `${incomplete.company.companyName}：${incomplete.reason}；历史变更公示不完整，缺失的加入/退出变更可能改变区间，不能确认采购日为非同期，待核实`,
+          effectivePeriod: null,
+        };
+      }
+    }
+    return evaluation;
   }
   if (evidence.effectivePeriod && (evidence.effectivePeriod.start || evidence.effectivePeriod.end)) {
     return evaluatePeriodAtPurchase(evidence.effectivePeriod, purchaseDate);
@@ -197,6 +244,13 @@ export function evaluateEvidenceAtPurchase(
     return {
       status: "unknown",
       note: `该历史/公告类证据未建立完整有效期，采购日${purchaseDate}是否已存在或同日有效待核实`,
+      effectivePeriod: evidence.effectivePeriod ?? null,
+    };
+  }
+  if (sameDaySnapshot) {
+    return {
+      status: "valid",
+      note: `采集日与采购日均为${purchaseDate}，当前页面快照可作为当日筛查依据（仍以公示信息为准）`,
       effectivePeriod: evidence.effectivePeriod ?? null,
     };
   }

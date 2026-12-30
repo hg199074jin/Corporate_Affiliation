@@ -249,6 +249,37 @@ describe("buildComparisonConclusion", () => {
     expect(result.warnings.join(" ")).toContain("10/179");
   });
 
+  it("treats unknown core modules with no displayed total as gaps, but not optional partner modules", () => {
+    const unknownCore = {
+      ...capturedCompany({ id: "a" }),
+      moduleStatus: {
+        biddingRecords: {
+          state: "unknown" as const,
+          expected: null,
+          collected: 0,
+          retryable: true,
+        },
+      },
+    };
+    const coreResult = conclusion([], [unknownCore, capturedCompany({ id: "b" })]);
+    expect(coreResult.riskLevel).toBe("none");
+    expect(coreResult.summary).toContain("存在采集缺口");
+    expect(coreResult.warnings.join(" ")).toContain("招投标");
+
+    const optionalUnknown = {
+      ...capturedCompany({ id: "a" }),
+      moduleStatus: {
+        partners: {
+          state: "unknown" as const,
+          expected: null,
+          collected: 0,
+        },
+      },
+    };
+    const optionalResult = conclusion([], [optionalUnknown, capturedCompany({ id: "b" })]);
+    expect(optionalResult.summary).toBe("未发现明显关联");
+  });
+
   it("deduplicates the same directed equity edge disclosed by shareholder and outbound-investment tables", () => {
     const investment = {
       companyName: "B有限公司",

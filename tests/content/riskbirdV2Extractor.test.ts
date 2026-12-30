@@ -20,6 +20,13 @@ function createPagedBranchesDocument(total: number): Document {
   const dom = new JSDOM(
     `
     <div class="info-tabs-menu-column-item">分支机构 ${total}</div>
+    <div class="info-tabs-menu-column-item disabled">股东信息 0</div>
+    <div class="info-tabs-menu-column-item disabled">实际控制人 0</div>
+    <div class="info-tabs-menu-column-item disabled">受益所有人 0</div>
+    <div class="info-tabs-menu-column-item disabled">受益股东 0</div>
+    <div class="info-tabs-menu-column-item disabled">高级职员 0</div>
+    <div class="info-tabs-menu-column-item disabled">对外投资 0</div>
+    <div class="info-tabs-menu-column-item disabled">所属集团 0</div>
     <div class="xs-data-module-box">
       <div class="xs-data-module-header-title">分支机构</div>
       <table>
@@ -153,9 +160,19 @@ describe("riskbird V2 module extraction", () => {
         <tbody>
           <tr>
             <td>1</td>
-            <td><a href="/detail/bidding/ABC123?year=2024">某采购项目公告</a></td>
-            <td>投标方</td><td>某采购人</td><td>中标公告</td><td>河南</td><td>2024-04-20</td>
-            <td><a href="/detail/bidding/ABC123?year=2024">详情</a></td>
+            <td>某采购项目公告</td>
+            <td>投标方</td>
+            <td><a href="/ent/tenderer.html?entid=sameTenderer">某采购人</a></td>
+            <td>中标公告</td><td>河南</td><td>2024-04-20</td>
+            <td><a href="/detail/bidding?id=ABC123&orderNo=WEB123">详情</a></td>
+          </tr>
+          <tr>
+            <td>2</td>
+            <td>无公告详情链接的项目</td>
+            <td>投标方</td>
+            <td><a href="/ent/tenderer.html?entid=sameTenderer">某采购人</a></td>
+            <td>招标公告</td><td>河南</td><td>2024-04-21</td>
+            <td>详情</td>
           </tr>
         </tbody>
       </table>
@@ -169,11 +186,14 @@ describe("riskbird V2 module extraction", () => {
     expect(bid).toMatchObject({
       title: "某采购项目公告",
       role: "投标方",
-      announcementId: "ABC123",
-      detailUrl: "https://www.riskbird.com/detail/bidding/ABC123?year=2024",
+      announcementId: "bidding:ABC123",
+      detailUrl: "https://www.riskbird.com/detail/bidding?id=ABC123&orderNo=WEB123",
     });
     expect(bid?.rawText).toContain("投标方");
     expect(bid?.rawText).toContain("2024-04-20");
+    const noDetailLink = fields.biddingRecords?.[1];
+    expect(noDetailLink?.announcementId).toBeNull();
+    expect(noDetailLink?.detailUrl).toBeNull();
   });
 
   it("extracts recruitment postings and qualification certificates without confusing them with administrative licenses", () => {
@@ -217,6 +237,12 @@ describe("Riskbird business-information tab supplement", () => {
   it("clicks the business-info tab, collects bidding/licenses/customers/annual links, and restores the original tab", async () => {
     const dom = new JSDOM(
       `
+      <div class="info-tabs-menu-column-item">招投标 1</div>
+      <div class="info-tabs-menu-column-item">行政许可 1</div>
+      <div class="info-tabs-menu-column-item">客户 1</div>
+      <div class="info-tabs-menu-column-item disabled">招聘信息 0</div>
+      <div class="info-tabs-menu-column-item disabled">资质证书 0</div>
+      <div class="info-tabs-menu-column-item">企业年报 1</div>
       <div class="info-tabs-top">
         <div class="info-tabs-item info-tabs-item-checked">基本信息 2</div>
         <div class="info-tabs-item">经营信息 64</div>
@@ -261,6 +287,12 @@ describe("Riskbird business-information tab supplement", () => {
   it("keeps the business tab active and restores scroll when capture starts on that tab", async () => {
     const dom = new JSDOM(
       `
+      <div class="info-tabs-menu-column-item">招投标 1</div>
+      <div class="info-tabs-menu-column-item disabled">行政许可 0</div>
+      <div class="info-tabs-menu-column-item disabled">客户 0</div>
+      <div class="info-tabs-menu-column-item disabled">招聘信息 0</div>
+      <div class="info-tabs-menu-column-item disabled">资质证书 0</div>
+      <div class="info-tabs-menu-column-item disabled">企业年报 0</div>
       <div class="info-tabs-top">
         <div class="info-tabs-item">基本信息 2</div>
         <div class="info-tabs-item info-tabs-item-checked">经营信息 1</div>
@@ -287,6 +319,12 @@ describe("Riskbird business-information tab supplement", () => {
   it("does not warn when business-info page legitimately has zero business tables but annual reports are rendered", async () => {
     const dom = new JSDOM(
       `
+      <div class="info-tabs-menu-column-item disabled">招投标 0</div>
+      <div class="info-tabs-menu-column-item disabled">行政许可 0</div>
+      <div class="info-tabs-menu-column-item disabled">客户 0</div>
+      <div class="info-tabs-menu-column-item disabled">招聘信息 0</div>
+      <div class="info-tabs-menu-column-item disabled">资质证书 0</div>
+      <div class="info-tabs-menu-column-item">企业年报 1</div>
       <div class="info-tabs-top">
         <div class="info-tabs-item info-tabs-item-checked">基本信息 1</div>
         <div class="info-tabs-item">经营信息 7</div>
@@ -428,6 +466,7 @@ describe("Riskbird pagination and capture coverage", () => {
       <div class="info-tabs-menu-column-item">分支机构 93</div>
       <div class="info-tabs-menu-column-item">行政许可 999+</div>
       <div class="info-tabs-menu-column-item disabled">客户 0</div>
+      <div class="info-tabs-menu-column-item disabled">实际控制人</div>
     `);
 
     const counts = readRiskbirdMenuCounts(dom.window.document);
@@ -435,6 +474,7 @@ describe("Riskbird pagination and capture coverage", () => {
     expect(counts.get("分支机构")).toEqual({ expected: 93, rawCount: "93", disabled: false });
     expect(counts.get("行政许可")).toEqual({ expected: null, rawCount: "999+", disabled: false });
     expect(counts.get("客户")).toEqual({ expected: 0, rawCount: "0", disabled: true });
+    expect(counts.get("实际控制人")).toEqual({ expected: null, rawCount: null, disabled: true });
   });
 
   it("merges listed-company executives from 上市信息 and marks the executive list complete", async () => {
@@ -483,8 +523,59 @@ describe("Riskbird pagination and capture coverage", () => {
       expected: 3,
       collected: 3,
     });
-    expect(result.fields.moduleStatus?.executives?.note).toContain("上市信息-企业高管");
+    expect(result.fields.moduleStatus?.executives?.note).toContain("上市信息企业高管");
     expect(tabs[0].classList.contains("info-tabs-item-checked")).toBe(true);
+  });
+
+  it("does not let loaded listed-company executives replace an incomplete basic executive source", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-menu-column-item">高级职员 2</div>
+      <div class="info-tabs-menu-column-item">企业高管 3</div>
+      <div class="info-tabs-top">
+        <div class="info-tabs-item info-tabs-item-checked">基本信息 1</div>
+        <div class="info-tabs-item">上市信息 3</div>
+      </div>
+      <div id="page"></div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>(".info-tabs-top .info-tabs-item"));
+    const page = document.getElementById("page")!;
+    const basicHtml = `
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">高级职员</div>
+        <table><thead><tr><th>序号</th><th>人员姓名</th><th>职位</th></tr></thead>
+        <tbody><tr><td><span class="xs-skeleton"></span></td><td><span class="xs-skeleton"></span></td><td><span class="xs-skeleton"></span></td></tr></tbody></table>
+      </div>
+    `;
+    const listedHtml = `
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">企业高管</div>
+        <table><thead><tr><th>序号</th><th>高管姓名</th><th>职位</th></tr></thead>
+        <tbody><tr><td>1</td><td>张三</td><td>董事</td></tr><tr><td>2</td><td>李四</td><td>监事</td></tr><tr><td>3</td><td>王五</td><td>总经理</td></tr></tbody></table>
+      </div>
+    `;
+    page.innerHTML = basicHtml;
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((item) => item.classList.toggle("info-tabs-item-checked", item === tab));
+        page.innerHTML = index === 1 ? listedHtml : basicHtml;
+      });
+    });
+
+    const result = await collectRiskbirdBasicPagedModules(document, 0);
+
+    expect(result.fields.executives).toHaveLength(3);
+    expect(result.fields.moduleStatus?.executives).toMatchObject({
+      state: "partial",
+      expected: 3,
+      collected: 3,
+      retryable: true,
+    });
+    expect(result.fields.moduleStatus?.executives?.note).toContain("两来源未全部完整");
+    expect(result.fields.moduleStatus?.executives?.note).toContain("P04不按完整名单计算");
   });
 
   it("paginates business bidding records and treats confirmed zero modules as empty", async () => {
@@ -498,6 +589,8 @@ describe("Riskbird pagination and capture coverage", () => {
       <div class="info-tabs-menu-column-item">招投标 12</div>
       <div class="info-tabs-menu-column-item disabled">行政许可 0</div>
       <div class="info-tabs-menu-column-item disabled">客户 0</div>
+      <div class="info-tabs-menu-column-item disabled">招聘信息 0</div>
+      <div class="info-tabs-menu-column-item disabled">资质证书 0</div>
       <div class="info-tabs-menu-column-item">企业年报 1</div>
       <div class="info-tabs-top">
         <div class="info-tabs-item info-tabs-item-checked">基本信息 1</div>

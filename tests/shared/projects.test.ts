@@ -148,13 +148,13 @@ describe("V2 audit projects", () => {
       3901,
     );
     const twice = addRecordAsBatch(once, regeneratedRecord, {
-      batchName: "同名同日期重新保存",
+      batchName: "第一次保存",
       procurementDate: "2024-04-15",
       now: 300,
     });
 
     expect(twice.batches).toHaveLength(1);
-    expect(twice.batches[0].name).toBe("同名同日期重新保存");
+    expect(twice.batches[0].name).toBe("第一次保存");
     expect(twice.records).toHaveLength(2);
     expect(analyzeProject(twice).batchCount).toBe(1);
     expect(analyzeProject(twice).fixedCombinations).toHaveLength(0);
@@ -167,6 +167,50 @@ describe("V2 audit projects", () => {
     const importedAnalysis = analyzeProject(importedDuplicate);
     expect(importedAnalysis.batchCount).toBe(1);
     expect(importedAnalysis.fixedCombinations).toHaveLength(0);
+  });
+
+  it("keeps two distinct procurement matters on the same date with the same supplier combination", () => {
+    const base = createEmptyProject({
+      name: "同日不同事项",
+      auditedEntity: "甲方",
+      auditYear: "2024",
+      procurementMatter: "第一批办公用品",
+      procurementDate: "2024-04-15",
+      now: 100,
+    });
+    const record = makeHistoryRecord(
+      compareCompanies([activeCompanyWithTwoPhones, activeCompanyWithMatchingPhone], 3810),
+      3811,
+    );
+    const first = addRecordAsBatch(base, record, {
+      batchName: "第一批办公用品",
+      procurementDate: "2024-04-15",
+      now: 200,
+    });
+    const second = addRecordAsBatch(first, record, {
+      batchName: "第二批后勤物资",
+      procurementDate: "2024-04-15",
+      now: 300,
+    });
+    const analysis = analyzeProject(second);
+
+    expect(second.batches).toHaveLength(2);
+    expect(analysis.batchCount).toBe(2);
+    expect(analysis.fixedCombinations).toHaveLength(1);
+    expect(analysis.fixedCombinations[0].count).toBe(2);
+    expect(analysis.suspectedDuplicateBatches).toHaveLength(1);
+    expect(analysis.suspectedDuplicateBatches[0].batchNames).toEqual([
+      "第一批办公用品",
+      "第二批后勤物资",
+    ]);
+
+    const repeatedFirst = addRecordAsBatch(second, record, {
+      batchName: "第一批办公用品",
+      procurementDate: "2024-04-15",
+      now: 400,
+    });
+    expect(repeatedFirst.batches).toHaveLength(2);
+    expect(analyzeProject(repeatedFirst).batchCount).toBe(2);
   });
 
   it("keeps same-name companies with different credit codes as two subjects", () => {

@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { makeHistoryRecord } from "../../src/background/history";
+import * as XLSX from "xlsx";
 import { compareCompanies } from "../../src/shared/comparator";
+import { buildComparisonWorkbook } from "../../src/shared/excel";
 import {
   addRecordAsBatch,
   analyzeProject,
   createEmptyProject,
 } from "../../src/shared/projects";
-import { evaluateEvidenceAtPurchase } from "../../src/shared/purchaseTiming";
+import {
+  annotateEvidenceAtPurchase,
+  evaluateEvidenceAtPurchase,
+} from "../../src/shared/purchaseTiming";
 import type { CompanyCapture } from "../../src/shared/types";
 import {
   activeCompanyWithMatchingPhone,
@@ -18,10 +23,30 @@ import {
   companyBWithUnknownSupervisorStart,
 } from "../fixtures/historicalRoleData";
 
+function withChangeCoverage(
+  company: CompanyCapture,
+  state: "loaded" | "partial" | "timeout" = "loaded",
+  extra: { expected?: number | null; collected?: number } = {},
+): CompanyCapture {
+  return {
+    ...company,
+    moduleStatus: {
+      ...(company.moduleStatus ?? {}),
+      changeRecords: {
+        state,
+        expected: extra.expected ?? null,
+        collected: extra.collected ?? 5,
+        pages: 1,
+        visitedPages: state === "timeout" ? 0 : 1,
+      },
+    },
+  };
+}
+
 describe("purchase-date evidence evaluation", () => {
   it("evaluates historical overlap by actual role intervals: valid, sequential and unknown date", () => {
     const result = compareCompanies(
-      [companyAWithHistoricalCfo, companyBWithCurrentSupervisor],
+      [withChangeCoverage(companyAWithHistoricalCfo), withChangeCoverage(companyBWithCurrentSupervisor)],
       5000,
     );
     const hit = result.evidence.find((item) => item.kind === "historicalOverlap")!;
@@ -42,7 +67,7 @@ describe("purchase-date evidence evaluation", () => {
 
   it("marks historical overlap as possible when one role start date is not disclosed", () => {
     const result = compareCompanies(
-      [companyAWithHistoricalCfo, companyBWithUnknownSupervisorStart],
+      [withChangeCoverage(companyAWithHistoricalCfo), withChangeCoverage(companyBWithUnknownSupervisorStart)],
       5001,
     );
     const hit = result.evidence.find((item) => item.kind === "historicalOverlapPossible")!;
@@ -100,15 +125,15 @@ describe("purchase-date evidence evaluation", () => {
         left: [],
       },
     ];
-    const first: CompanyCapture = {
+    const first: CompanyCapture = withChangeCoverage({
       ...activeCompanyWithTwoPhones,
       id: "rejoin-a",
       companyName: "恢复甲公司",
       legalRepresentative: "负责人甲",
       executives: [{ name: "李雷", role: "董事" }],
       personnelChanges: personChanges,
-    };
-    const second: CompanyCapture = {
+    });
+    const second: CompanyCapture = withChangeCoverage({
       ...activeCompanyWithMatchingPhone,
       id: "rejoin-b",
       companyName: "恢复乙公司",
@@ -125,7 +150,7 @@ describe("purchase-date evidence evaluation", () => {
           left: [],
         },
       ],
-    };
+    });
     const result = compareCompanies([first, second], 5200);
     const samePerson = result.evidence.find(
       (item) => item.kind === "samePersonName" && item.matchedValue === "李雷",
@@ -139,7 +164,7 @@ describe("purchase-date evidence evaluation", () => {
   it("records purchase-date status counts and findings for each project batch", () => {
     const record = makeHistoryRecord(
       compareCompanies(
-        [companyAWithHistoricalCfo, companyBWithCurrentSupervisor],
+        [withChangeCoverage(companyAWithHistoricalCfo), withChangeCoverage(companyBWithCurrentSupervisor)],
         5300,
       ),
       5301,
@@ -189,5 +214,114 @@ describe("purchase-date evidence evaluation", () => {
     );
     expect(noDateAnalysis.purchaseStatusCounts.valid).toBe(0);
     expect(noDateAnalysis.purchaseFindings.every((item) => item.asOfPurchaseStatus === "unknown")).toBe(true);
+  });
+
+  it("does not let same-day capture turn an expired historical relation into valid", () => {
+    const capturedAt = Date.parse("2025-11-03T12:00:00Z");
+    const first = withChangeCoverage({ ...companyAWithHistoricalCfo, capturedAt });
+    const second = withChangeCoverage({ ...companyBWithCurrentSupervisor, capturedAt });
+    const result = compareCompanies([first, second], 5400);
+    const hit = result.evidence.find((item) => item.kind === "historicalOverlap")!;
+
+    const evaluation = evaluateEvidenceAtPurchase(hit, result.companies, "2025-11-03");
+
+    expect(evaluation.status).toBe("sequential");
+    expect(evaluation.note).toContain("采购日2025-11-03");
+    expect(evaluation.note).not.toContain("当前页面快照");
+  });
+
+  it("returns unknown when any involved company snapshot is missing", () => {
+    const result = compareCompanies(
+      [withChangeCoverage(companyAWithHistoricalCfo), withChangeCoverage(companyBWithCurrentSupervisor)],
+      5450,
+    );
+    const hit = result.evidence.find((item) => item.kind === "historicalOverlap")!;
+    const evaluation = evaluateEvidenceAtPurchase(
+      { ...hit, companyIds: [...hit.companyIds, "missing-company"] },
+      result.companies,
+      "2022-06-01",
+    );
+
+    expect(evaluation.status).toBe("unknown");
+    expect(evaluation.note).toContain("缺失");
+  });
+
+  it("does not extend an open-ended current role indefinitely into a future procurement date", () => {
+    const capturedAt = Date.parse("2025-11-03T12:00:00Z");
+    const roleChange = {
+      date: "2020-01-01",
+      item: "主要人员变更",
+      role: "主要人员" as const,
+      before: "",
+      after: "雷某 [新增]",
+      joined: ["雷某"],
+      left: [],
+    };
+    const first = withChangeCoverage({
+      ...activeCompanyWithTwoPhones,
+      id: "future-a",
+      companyName: "未来甲公司",
+      legalRepresentative: "负责人甲",
+      executives: [{ name: "雷某", role: "董事" }],
+      personnelChanges: [roleChange],
+      capturedAt,
+    });
+    const second = withChangeCoverage({
+      ...activeCompanyWithMatchingPhone,
+      id: "future-b",
+      companyName: "未来乙公司",
+      legalRepresentative: "负责人乙",
+      executives: [{ name: "雷某", role: "监事" }],
+      personnelChanges: [roleChange],
+      capturedAt,
+    });
+    const result = compareCompanies([first, second], 5460);
+    const hit = result.evidence.find(
+      (item) => item.kind === "samePersonName" && item.matchedValue === "雷某",
+    )!;
+
+    const future = evaluateEvidenceAtPurchase(hit, result.companies, "2026-12-31");
+    expect(future.status).toBe("possible");
+    expect(future.note).toContain("待核实");
+  });
+
+  it("downgrades definite valid/sequential role conclusions when change history is incomplete", () => {
+    const first = withChangeCoverage(companyAWithHistoricalCfo, "partial", {
+      expected: 47,
+      collected: 10,
+    });
+    const second = withChangeCoverage(companyBWithCurrentSupervisor);
+    const result = compareCompanies([first, second], 5470);
+    const hit = result.evidence.find((item) => item.kind === "historicalOverlap")!;
+
+    const wouldBeValid = evaluateEvidenceAtPurchase(hit, result.companies, "2022-06-01");
+    expect(wouldBeValid.status).toBe("possible");
+    expect(wouldBeValid.note).toContain("历史变更公示不完整");
+
+    const wouldBeSequential = evaluateEvidenceAtPurchase(hit, result.companies, "2025-01-01");
+    expect(wouldBeSequential.status).toBe("unknown");
+    expect(wouldBeSequential.note).toContain("不能确认采购日为非同期");
+  });
+
+  it("writes purchase-date status and note into annotated Excel evidence rows", () => {
+    const result = compareCompanies(
+      [withChangeCoverage(companyAWithHistoricalCfo), withChangeCoverage(companyBWithCurrentSupervisor)],
+      5480,
+    );
+    const annotated = {
+      ...result,
+      evidence: result.evidence.map((item) =>
+        annotateEvidenceAtPurchase(item, result.companies, "2022-06-01"),
+      ),
+    };
+    const workbook = buildComparisonWorkbook(annotated);
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+      workbook.Sheets["证据明细"],
+      { defval: "" },
+    );
+    const overlap = rows.find((row) => row["规则ID"] === "H01");
+
+    expect(overlap?.["采购时点状态"]).toBe("valid");
+    expect(String(overlap?.["采购时点说明"])).toContain("采购日2022-06-01");
   });
 });

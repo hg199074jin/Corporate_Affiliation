@@ -571,21 +571,20 @@ function buildRecruitmentSourceRef(company: CompanyCapture, item: RecruitmentRec
 function biddingAnnouncementKey(item: BiddingRecord): string | null {
   const announcementId = item.announcementId?.trim();
   if (announcementId) {
-    return `id:${announcementId.toLowerCase()}`;
+    const namespaced = announcementId.includes(":") ? announcementId : `bidding:${announcementId}`;
+    return `id:${namespaced.toLowerCase()}`;
   }
   if (item.detailUrl) {
     try {
       const parsed = new URL(item.detailUrl);
-      parsed.hash = "";
-      const normalized = parsed.toString().replace(/\/$/, "");
-      if (normalized && normalized !== "https://www.riskbird.com") {
-        return `url:${normalized.toLowerCase()}`;
+      if (/(^|\.)riskbird\.com$/i.test(parsed.hostname) && /^\/detail\/bidding\/?$/.test(parsed.pathname)) {
+        const id = parsed.searchParams.get("id")?.trim();
+        if (id && /^[A-Za-z0-9_-]{4,}$/.test(id)) {
+          return `id:bidding:${id.toLowerCase()}`;
+        }
       }
     } catch {
-      const raw = item.detailUrl.trim();
-      if (raw) {
-        return `url:${raw.toLowerCase()}`;
-      }
+      return null;
     }
   }
   return null;

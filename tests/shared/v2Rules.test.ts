@@ -293,7 +293,7 @@ describe("v2 equity, control and public event rules", () => {
   });
 
   it("promotes bidding evidence only with matching real announcement id/detail URL and disclosed roles", () => {
-    const detailUrl = "https://www.riskbird.com/detail/bidding/ABC123?year=2024";
+    const detailUrl = "https://www.riskbird.com/detail/bidding?id=ABC123&orderNo=WEB202612301035108633407";
     const bid = {
       title: "某采购项目公告",
       role: "投标方",
@@ -302,7 +302,7 @@ describe("v2 equity, control and public event rules", () => {
       region: "河南",
       date: "2024-04-20",
       content: "详情",
-      announcementId: "ABC123",
+      announcementId: "bidding:ABC123",
       detailUrl,
       rawText: "原始记录：某采购项目公告 | 投标方 | 某采购人 | 2024-04-20",
     };
@@ -313,14 +313,14 @@ describe("v2 equity, control and public event rules", () => {
     );
 
     expect(confirmed?.fieldLabel).toContain("同一招投标公告");
-    expect(confirmed?.description).toContain("公告ID ABC123");
+    expect(confirmed?.description).toContain("公告ID bidding:ABC123");
     expect(confirmed?.description).toContain("披露角色");
     expect(confirmed?.relationType).toBe("same_bidding_announcement");
     expect(confirmed?.evidenceConfidence).toBe("high");
     expect(confirmed?.sourceRefs?.[0]).toMatchObject({
       module: "经营信息-招投标",
       url: detailUrl,
-      announcementId: "ABC123",
+      announcementId: "bidding:ABC123",
       announcementUrl: detailUrl,
       historicalYear: 2024,
       rawText: bid.rawText,
@@ -339,6 +339,51 @@ describe("v2 equity, control and public event rules", () => {
     expect(candidate?.description).toContain("企业角色披露不完整");
     expect(candidate?.evidenceConfidence).toBe("low");
     expect(candidate?.relationType).toBe("bidding_announcement_candidate");
+
+    const differentAnnouncement = compareCompanies(
+      [
+        company("companyA", {
+          companyName: "甲公司",
+          biddingRecords: [{ ...bid, announcementId: "bidding:OTHER1" }],
+        }),
+        company("companyB", {
+          companyName: "乙公司",
+          biddingRecords: [{ ...bid, announcementId: "bidding:OTHER2" }],
+        }),
+      ],
+      8803,
+    ).evidence.find((item) => item.kind === "commonBidding");
+    expect(differentAnnouncement?.fieldLabel).toContain("候选");
+    expect(differentAnnouncement?.evidenceConfidence).toBe("low");
+
+    const sharedCompanyLinkOnly = compareCompanies(
+      [
+        company("companyA", {
+          companyName: "甲公司",
+          biddingRecords: [
+            {
+              ...bid,
+              announcementId: null,
+              detailUrl: "https://www.riskbird.com/ent/tenderer.html?entid=sameTenderer",
+              title: "不同公告标题甲",
+            },
+          ],
+        }),
+        company("companyB", {
+          companyName: "乙公司",
+          biddingRecords: [
+            {
+              ...bid,
+              announcementId: null,
+              detailUrl: "https://www.riskbird.com/ent/tenderer.html?entid=sameTenderer",
+              title: "不同公告标题乙",
+            },
+          ],
+        }),
+      ],
+      8804,
+    ).evidence.find((item) => item.kind === "commonBidding");
+    expect(sharedCompanyLinkOnly).toBeUndefined();
   });
 
   it("detects the same qualification certificate number and similar recruitment postings as weak clues", () => {

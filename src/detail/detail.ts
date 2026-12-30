@@ -252,7 +252,7 @@ function renderCoverageStatus(company: CompanyCapture): string {
       <ul>${entries
         .map(
           ([moduleName, status]) =>
-            `<li class="${isCoverageGap(status) ? "chip-warning" : ""}">${escapeHtml(formatModuleCoverage(moduleName, status))}${
+            `<li class="${isCoverageGap(status, moduleName) ? "chip-warning" : ""}">${escapeHtml(formatModuleCoverage(moduleName, status))}${
               status.note ? `（${escapeHtml(status.note)}）` : ""
             }</li>`,
         )

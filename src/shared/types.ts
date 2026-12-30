@@ -163,6 +163,74 @@ export interface AddressRecord {
   verificationStatus?: "verified" | "uncertain";
 }
 
+export type DataSource = "riskbird" | "cicpa";
+
+export interface WebsiteRecord {
+  website: string;
+  domain: string;
+  icpNumber: string | null;
+  auditDate: string | null;
+  rawText: string;
+  sourceSection: string;
+}
+
+export interface IntellectualPropertyRecord {
+  kind: "patent" | "trademark" | "copyright" | "ipPledge";
+  name: string;
+  identifier: string;
+  category: string | null;
+  status: string | null;
+  date: string | null;
+  detailUrl: string | null;
+  rawText: string;
+  sourceSection: string;
+}
+
+export interface JudicialRecord {
+  category: string;
+  caseNo: string | null;
+  title: string | null;
+  parties: string | null;
+  court: string | null;
+  date: string | null;
+  detailUrl: string | null;
+  rawText: string;
+  sourceSection: string;
+}
+
+export interface GuaranteeRecord {
+  kind: "guarantee" | "equityPledge" | "chattelMortgage";
+  party: string | null;
+  counterparty: string | null;
+  subject: string | null;
+  amount: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  status: string | null;
+  rawText: string;
+  sourceSection: string;
+}
+
+export interface FinancingRecord {
+  financingParty: string | null;
+  round: string | null;
+  valuation: string | null;
+  amount: string | null;
+  eventDate: string | null;
+  title: string;
+  rawText: string;
+  sourceSection: string;
+}
+
+export interface SourceConflict {
+  field: string;
+  label: string;
+  leftSource: DataSource;
+  leftValue: string;
+  rightSource: DataSource;
+  rightValue: string;
+}
+
 export interface PartnerInfo {
   name: string;
   role: string;
@@ -219,6 +287,8 @@ export interface CompanyCapture {
   shareholderChanges?: ShareholderChangeRecord[];
   executives: Array<{ name: string; role: string | null }>;
   sourceUrl: string;
+  source?: DataSource;
+  sourceFrameUrl?: string;
   capturedAt: number;
   missingFields: string[];
   emptyFields?: string[];
@@ -243,6 +313,13 @@ export interface CompanyCapture {
   qualificationCertificates?: QualificationCertificate[];
   annualReportLinks?: AnnualReportLink[];
   partners?: PartnerInfo[];
+  websiteRecords?: WebsiteRecord[];
+  intellectualPropertyRecords?: IntellectualPropertyRecord[];
+  judicialRecords?: JudicialRecord[];
+  guaranteeRecords?: GuaranteeRecord[];
+  financingRecords?: FinancingRecord[];
+  sourceSnapshots?: Partial<Record<DataSource, CompanyCapture>>;
+  sourceConflicts?: SourceConflict[];
   moduleStatus?: Record<string, ModuleCaptureStatus>;
 }
 
@@ -319,6 +396,7 @@ export interface EvidenceItem {
   reviewStatus?: "unreviewed" | "confirmed" | "excluded";
   exclusionReason?: string;
   centralAddressHint?: boolean;
+  crossSourceVerified?: boolean;
 }
 
 export interface EvidenceSourceRef {
@@ -327,6 +405,7 @@ export interface EvidenceSourceRef {
   section: string;
   capturedAt: number;
   rawText?: string;
+  source?: DataSource;
   module?: string;
   announcementId?: string | null;
   announcementUrl?: string | null;

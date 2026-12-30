@@ -18,6 +18,11 @@ const MODULE_LABELS: Record<string, string> = {
   qualificationCertificates: "资质证书",
   annualReportLinks: "企业年报",
   changeRecords: "变更信息",
+  websiteRecords: "网站备案（中注协）",
+  intellectualPropertyRecords: "知识产权（中注协）",
+  judicialRecords: "司法风险（中注协）",
+  guaranteeRecords: "担保/质押/抵押（中注协）",
+  financingRecords: "融资信息（中注协）",
 };
 
 export const CAPTURE_STATE_LABELS: Record<string, string> = {

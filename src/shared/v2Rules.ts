@@ -733,27 +733,106 @@ function normalizeWebsiteHost(value: string | null | undefined): string | null {
 }
 
 export function analyzeSharedWebsite(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {
-  const firstHost = normalizeWebsiteHost(first.website);
-  const secondHost = normalizeWebsiteHost(second.website);
-  if (!firstHost || !secondHost || firstHost !== secondHost) {
-    return null;
+  const firstCandidates = websiteCandidates(first);
+  const secondCandidates = websiteCandidates(second);
+  const firstByHost = new Map(firstCandidates.filter((item) => item.host).map((item) => [item.host!, item]));
+  const secondByHost = new Map(secondCandidates.filter((item) => item.host).map((item) => [item.host!, item]));
+  for (const [host, firstItem] of firstByHost) {
+    const secondItem = secondByHost.get(host);
+    if (!secondItem) {
+      continue;
+    }
+    const firstText = firstItem.original || firstItem.record?.rawText || host;
+    const secondText = secondItem.original || secondItem.record?.rawText || host;
+    const refs = [
+      firstItem.record ? buildWebsiteSourceRef(first, firstItem.record) : null,
+      secondItem.record ? buildWebsiteSourceRef(second, secondItem.record) : null,
+    ].filter((item): item is NonNullable<typeof item> => Boolean(item));
+    return {
+      kind: "commonWebsite",
+      strength: "suspicious",
+      riskLevel: "low",
+      fieldLabel: "官网/备案域名相同（辅助）",
+      matchedValue: host,
+      originalValues: [firstText, secondText],
+      normalizedValues: [host],
+      description: `两家企业页面披露的官网/备案域名一致（${host}）：${first.shortName || first.companyName}「${firstText}」/ ${second.shortName || second.companyName}「${secondText}」；可能为同一品牌或共同宣传主体，也可能共用建站/代运营服务，需核实域名备案和实际运营主体，不单独推定控制或违法`,
+      ruleId: "B08",
+      riskPriority: "L",
+      identityStatus: "website_domain_exact",
+      evidenceConfidence: "medium",
+      relationType: "same_official_website",
+      asOfPurchaseStatus: "current_only",
+      originalText: `${firstText} / ${secondText}`,
+      sourceRefs: refs.length === 2 ? refs : undefined,
+    };
   }
+  const firstByIcp = new Map(
+    firstCandidates
+      .filter((item) => item.record?.icpNumber)
+      .map((item) => [item.record!.icpNumber!.replace(/\s+/g, "").toUpperCase(), item]),
+  );
+  const secondByIcp = new Map(
+    secondCandidates
+      .filter((item) => item.record?.icpNumber)
+      .map((item) => [item.record!.icpNumber!.replace(/\s+/g, "").toUpperCase(), item]),
+  );
+  for (const [icp, firstItem] of firstByIcp) {
+    const secondItem = secondByIcp.get(icp);
+    if (!secondItem) {
+      continue;
+    }
+    const firstRecord = firstItem.record!;
+    const secondRecord = secondItem.record!;
+    return {
+      kind: "commonWebsite",
+      strength: "suspicious",
+      riskLevel: "low",
+      fieldLabel: "网站备案/ICP主体相同（辅助）",
+      matchedValue: firstRecord.icpNumber!,
+      originalValues: [firstRecord.rawText, secondRecord.rawText],
+      normalizedValues: [icp],
+      description: `两家企业网站备案/ICP 备案号一致（${firstRecord.icpNumber}）：${first.shortName || first.companyName}「${firstRecord.rawText}」/ ${second.shortName || second.companyName}「${secondRecord.rawText}」；可能为同一备案主体、子站点或共同运营，需核实网站实际运营主体和历史变更，不单独推定控制或违法`,
+      ruleId: "B08",
+      riskPriority: "L",
+      identityStatus: "icp_number_exact",
+      evidenceConfidence: "medium",
+      relationType: "same_website_icp",
+      asOfPurchaseStatus: "current_only",
+      originalText: `${firstRecord.rawText} / ${secondRecord.rawText}`,
+      sourceRefs: [buildWebsiteSourceRef(first, firstRecord), buildWebsiteSourceRef(second, secondRecord)],
+    };
+  }
+  return null;
+}
+
+function websiteCandidates(company: CompanyCapture): Array<{
+  host: string | null;
+  original: string | null;
+  record?: import("./types").WebsiteRecord;
+}> {
+  const list: Array<{ host: string | null; original: string | null; record?: import("./types").WebsiteRecord }> = [];
+  if (company.website) {
+    list.push({ host: normalizeWebsiteHost(company.website), original: company.website });
+  }
+  for (const record of company.websiteRecords ?? []) {
+    const host = normalizeWebsiteHost(record.domain) ?? normalizeWebsiteHost(record.website);
+    list.push({ host, original: record.website || record.domain, record });
+  }
+  return Array.from(
+    new Set(list.map((item) => `${item.host ?? ""}|${item.record?.icpNumber ?? ""}`)),
+  ).map((key) => list.find((item) => `${item.host ?? ""}|${item.record?.icpNumber ?? ""}` === key)!);
+}
+
+function buildWebsiteSourceRef(company: CompanyCapture, record: import("./types").WebsiteRecord) {
   return {
-    kind: "commonWebsite",
-    strength: "suspicious",
-    riskLevel: "low",
-    fieldLabel: "官网/域名相同（辅助）",
-    matchedValue: firstHost,
-    originalValues: [first.website ?? "", second.website ?? ""],
-    normalizedValues: [firstHost],
-    description: `两家企业页面披露的官网域名一致（${firstHost}）：${first.shortName || first.companyName}「${first.website ?? ""}」/ ${second.shortName || second.companyName}「${second.website ?? ""}」；可能为同一品牌或共同宣传主体，也可能共用建站/代运营服务，需核实域名备案和实际运营主体，不单独推定控制或违法`,
-    ruleId: "B08",
-    riskPriority: "L",
-    identityStatus: "website_domain_exact",
-    evidenceConfidence: "medium",
-    relationType: "same_official_website",
-    asOfPurchaseStatus: "current_only",
-    originalText: `${first.website ?? ""} / ${second.website ?? ""}`,
+    companyId: company.id,
+    url: company.sourceUrl,
+    section: record.sourceSection,
+    module: record.sourceSection,
+    capturedAt: company.capturedAt,
+    rawText: record.rawText,
+    source: company.source ?? "riskbird",
   };
 }
 

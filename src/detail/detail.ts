@@ -5,6 +5,7 @@ import { formatModuleCoverage, isCoverageGap } from "../shared/coverage";
 import { escapeHtml, formatDateTime, formatFieldLabel, formatPersonnelChange, formatPersonnelChanges, getEmails, truncate } from "../shared/format";
 import { buildRelationGraph } from "../shared/graph";
 import { RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
+import { getCaptureSource, sourceLabel } from "../shared/cicpa";
 import { evidenceAppliesToPair, isAuxiliaryFactKind, scoreEvidenceFacts } from "../shared/scoring";
 import type {
   ComparisonResult,
@@ -366,6 +367,18 @@ function renderCompanyCard(company: CompanyCapture): string {
     .join("、");
   const emails = getEmails(company).join("、");
   const shareholders = (company.shareholders ?? []).join("、");
+  const source = getCaptureSource(company);
+  const sourceSnapshots = Object.entries(company.sourceSnapshots ?? {}).map(([key]) => sourceLabel(key === "cicpa" ? "cicpa" : "riskbird"));
+  const sourceText = sourceSnapshots.length > 1 ? sourceSnapshots.join(" + ") : sourceLabel(source);
+  const conflictsHtml =
+    (company.sourceConflicts ?? []).length > 0
+      ? `<div class="source-conflict"><h4>双源字段冲突（需人工核实）</h4><ul>${company.sourceConflicts!
+          .map(
+            (item) =>
+              `<li>${escapeHtml(item.label)}：${escapeHtml(sourceLabel(item.leftSource))}「${escapeHtml(item.leftValue)}」/ ${escapeHtml(sourceLabel(item.rightSource))}「${escapeHtml(item.rightValue)}」</li>`,
+          )
+          .join("")}</ul></div>`
+      : "";
 
   return `
     <article class="company-card">
@@ -374,6 +387,7 @@ function renderCompanyCard(company: CompanyCapture): string {
         <p class="meta">${escapeHtml(company.shortName)}</p>
       </div>
       <dl class="company-info">
+        <div><dt>数据来源</dt><dd>${escapeHtml(sourceText)}</dd></div>
         <div><dt>统一社会信用代码</dt><dd>${escapeHtml(company.creditCode ?? "未采集")}</dd></div>
         <div><dt>法定代表人</dt><dd>${escapeHtml(company.legalRepresentative ?? "未采集")}</dd></div>
         <div><dt>成立日期</dt><dd>${escapeHtml(company.establishmentDate ?? "未采集")}</dd></div>
@@ -386,6 +400,7 @@ function renderCompanyCard(company: CompanyCapture): string {
         <div class="full"><dt>来源 URL</dt><dd><a href="${escapeHtml(company.sourceUrl)}" target="_blank" rel="noopener">${escapeHtml(company.sourceUrl)}</a></dd></div>
         <div class="full"><dt>采集时间</dt><dd>${escapeHtml(formatDateTime(company.capturedAt))}</dd></div>
       </dl>
+      ${conflictsHtml}
       ${renderCoverageStatus(company)}
       ${renderPersonnelChanges(company)}
       <div class="chip-row">${statusChip}${missingChips}${warningChips}</div>
@@ -446,6 +461,7 @@ function renderEvidenceTable(evidence: EvidenceItem[]): string {
       const sourceRefs = (item.sourceRefs ?? [])
         .map((ref) => {
           const parts: string[] = [];
+          parts.push(`数据来源：${escapeHtml(sourceLabel(ref.source === "cicpa" ? "cicpa" : "riskbird"))}`);
           if (ref.module || ref.section) {
             parts.push(`模块：${escapeHtml(ref.module ?? ref.section)}`);
           }
@@ -483,6 +499,7 @@ function renderEvidenceTable(evidence: EvidenceItem[]): string {
             <strong>${escapeHtml(item.fieldLabel)}</strong>
             <span class="chip">${escapeHtml(STRENGTH_LABELS[item.strength])}</span>
             <span class="chip">${escapeHtml(riskLabel)}</span>
+            ${item.crossSourceVerified ? '<span class="chip">跨源印证（不重复加分）</span>' : ""}
             <span class="review-cell"><span>${escapeHtml(statusLabel)}</span>${actions}</span>
           </div>
           <p class="evidence-line"><strong>涉及企业：</strong>${escapeHtml(item.companyNames.join("、"))}</p>

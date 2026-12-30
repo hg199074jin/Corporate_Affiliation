@@ -1,5 +1,7 @@
 import { buildComparisonConclusion } from "./conclusion";
 import { compareAddresses as compareAddressParts, parseAddress } from "./address";
+import { getCaptureSource } from "./cicpa";
+import { consolidateCaptures } from "./sourceMerge";
 import { getCompanyDisplayName } from "./format";
 import { getPhoneTail, normalizeAddressTokens, normalizeEmail, normalizePersonName, normalizePhoneList } from "./normalize";
 import { buildRoleIntervals, formatRoleInterval, type RoleInterval } from "./roleTimeline";
@@ -86,6 +88,7 @@ const PUBLIC_EMAIL_DOMAINS = new Set([
 
 export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.now()): ComparisonResult {
   const evidence: EvidenceItem[] = [];
+  companies = consolidateCaptures(companies);
   const prepared = new Map(companies.map((company) => [company.id, prepareCompany(company)]));
 
   for (const company of companies) {
@@ -159,21 +162,24 @@ export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.
     );
   }
 
-  const builtConclusion = buildComparisonConclusion(companies, evidence);
-
-  const pairAssessments = buildPairAssessments(companies, evidence);
+  const sourceRefsWithVerification = evidence.map((item) => ({
+    ...item,
+    crossSourceVerified: (item.sourceRefs ?? []).some((ref) => ref.source === "cicpa") &&
+      (item.sourceRefs ?? []).some((ref) => ref.source !== "cicpa"),
+  }));
+  const rebuilt = buildComparisonConclusion(companies, sourceRefsWithVerification);
 
   return {
     id: `comparison-${comparedAt}`,
     comparedAt,
     companies,
     companyIds: companies.map((company) => company.id),
-    riskLevel: builtConclusion.riskLevel,
-    conclusion: builtConclusion.conclusion,
-    summary: builtConclusion.summary,
-    evidence,
-    warnings: builtConclusion.warnings,
-    pairAssessments,
+    riskLevel: rebuilt.riskLevel,
+    conclusion: rebuilt.conclusion,
+    summary: rebuilt.summary,
+    evidence: sourceRefsWithVerification,
+    warnings: rebuilt.warnings,
+    pairAssessments: buildPairAssessments(companies, sourceRefsWithVerification),
   };
 }
 
@@ -943,19 +949,102 @@ function makeEvidence(input: {
     relationType: input.relationType ?? input.kind,
     effectivePeriod: input.effectivePeriod ?? null,
     asOfPurchaseStatus: input.asOfPurchaseStatus ?? "current_only",
-    sourceRefs:
-      input.sourceRefs ??
-      input.companies.map((company) => ({
-        companyId: company.id,
-        url: company.sourceUrl,
-        section: input.fieldLabel,
-        capturedAt: company.capturedAt,
-        rawText: input.originalText,
-      })),
+    sourceRefs: input.sourceRefs ?? buildDefaultSourceRefs(input.companies, input.kind, input.fieldLabel, input.originalText),
+    crossSourceVerified: hasMultipleSources(input.sourceRefs ?? []),
     originalText: input.originalText ?? input.originalValues.join("；"),
     riskPriority,
     reviewStatus: "unreviewed",
   };
+}
+
+function buildDefaultSourceRefs(
+  companies: CompanyCapture[],
+  kind: EvidenceKind,
+  fieldLabel: string,
+  originalText: string | undefined,
+): EvidenceSourceRef[] {
+  const refs: EvidenceSourceRef[] = [];
+  for (const company of companies) {
+    const snapshots = company.sourceSnapshots
+      ? (Object.entries(company.sourceSnapshots) as Array<[string, CompanyCapture]>).filter(([, snapshot]) => Boolean(snapshot))
+      : [[getCaptureSource(company), company] as [string, CompanyCapture]];
+    const matched = snapshots.filter(([, snapshot]) => sourceSupportsKind(snapshot, kind));
+    const selected = matched.length > 0 ? matched : [[getCaptureSource(company), company] as [string, CompanyCapture]];
+    for (const [source, snapshot] of selected) {
+      refs.push({
+        companyId: company.id,
+        url: snapshot.sourceUrl,
+        section: fieldLabel,
+        module: fieldLabel,
+        capturedAt: snapshot.capturedAt,
+        rawText: originalText,
+        source: source === "cicpa" ? "cicpa" : "riskbird",
+      });
+    }
+  }
+  return refs;
+}
+
+function hasMultipleSources(refs: EvidenceSourceRef[]): boolean {
+  return new Set(refs.map((ref) => ref.source ?? "riskbird")).size > 1;
+}
+
+function sourceSupportsKind(company: CompanyCapture, kind: EvidenceKind): boolean {
+  switch (kind) {
+    case "legalRepresentative":
+      return Boolean(company.legalRepresentative);
+    case "samePersonName":
+      return Boolean(
+        company.legalRepresentative ||
+          company.executives.length ||
+          company.shareholders.length ||
+          company.actualControllers?.length ||
+          company.beneficialOwners?.length ||
+          company.branches?.length ||
+          company.partners?.length,
+      );
+    case "exactPhone":
+    case "phoneTail":
+      return company.phones.length > 0;
+    case "exactEmail":
+    case "emailDomain":
+      return Boolean(company.email) || company.emails.length > 0;
+    case "addressExact":
+    case "addressHierarchy":
+    case "addressSimilarity":
+    case "historicalAddress":
+      return Boolean(company.address) || Boolean(company.addressRecords?.length);
+    case "historicalOverlap":
+    case "historicalOverlapPossible":
+    case "historicalSequential":
+      return Boolean(company.personnelChanges.length || company.changeRecords.length);
+    case "commonController":
+      return Boolean(company.actualControllers?.length);
+    case "commonBeneficialOwner":
+      return Boolean(company.beneficialOwners?.length);
+    case "commonInvestment":
+    case "equityDirect":
+    case "equityPath":
+      return Boolean(company.outboundInvestments?.length || company.shareholderDetails?.length);
+    case "branchRelation":
+      return Boolean(company.branches?.length);
+    case "commonPartner":
+      return Boolean(company.partners?.length);
+    case "commonBidding":
+      return Boolean(company.biddingRecords?.length);
+    case "commonLicense":
+      return Boolean(company.administrativeLicenses?.length || company.qualificationCertificates?.length);
+    case "commonBusinessScope":
+      return Boolean(company.businessScope);
+    case "commonPersonnelTeam":
+      return company.executives.length > 0;
+    case "commonRecruitment":
+      return Boolean(company.recruitmentRecords?.length);
+    case "commonWebsite":
+      return Boolean(company.website) || Boolean(company.websiteRecords?.length);
+    default:
+      return true;
+  }
 }
 
 const DEFAULT_RULE_IDS: Partial<Record<EvidenceKind, string>> = {

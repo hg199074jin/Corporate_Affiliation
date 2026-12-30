@@ -103,6 +103,50 @@ describe("background session", () => {
     expect(state.captures.map((item) => item.creditCode)).toEqual(["91110000TEST00001X", "91110000TEST00002X"]);
   });
 
+  it("keeps Riskbird and CICPA captures separately but consolidates the same subject for comparison", async () => {
+    const riskbirdA = {
+      ...activeCompanyWithTwoPhones,
+      source: "riskbird" as const,
+      creditCode: "USCC-DUAL-A",
+      sourceUrl: "https://www.riskbird.com/ent/dual-a.html?entid=dual-a",
+    };
+    const cicpaA = {
+      ...unrelatedCompany,
+      id: "cicpa-dual-a",
+      source: "cicpa" as const,
+      companyName: riskbirdA.companyName,
+      creditCode: "USCC-DUAL-A",
+      sourceUrl: "https://zsk-cmis.cicpa.org.cn/companylibrarynew/company/librarypublic/company.html?orgid=dual-a",
+      legalRepresentative: riskbirdA.legalRepresentative,
+      status: riskbirdA.status,
+      establishmentDate: riskbirdA.establishmentDate,
+      phones: riskbirdA.phones,
+      email: riskbirdA.email,
+      emails: riskbirdA.emails,
+      address: riskbirdA.address,
+      executives: [],
+    };
+    const riskbirdB = {
+      ...activeCompanyWithMatchingPhone,
+      source: "riskbird" as const,
+      creditCode: "USCC-DUAL-B",
+      sourceUrl: "https://www.riskbird.com/ent/dual-b.html?entid=dual-b",
+    };
+
+    await addCapture(riskbirdA);
+    const afterCicpa = await addCapture(cicpaA);
+    expect(afterCicpa.captures.map((item) => item.source)).toEqual(["riskbird", "cicpa"]);
+    expect(afterCicpa.latestResult).toBeNull();
+
+    const state = await addCapture(riskbirdB);
+    expect(state.captures).toHaveLength(3);
+    expect(state.latestResult?.companies).toHaveLength(2);
+    const mergedA = state.latestResult?.companies.find((item) => item.creditCode === "USCC-DUAL-A");
+    expect(mergedA?.sourceSnapshots?.riskbird?.id).toBe(riskbirdA.id);
+    expect(mergedA?.sourceSnapshots?.cicpa?.id).toBe("cicpa-dual-a");
+    expect(state.latestResult?.evidence.some((item) => item.kind === "exactPhone" && item.crossSourceVerified)).toBe(true);
+  });
+
   it("clears captures and resets the current comparison", async () => {
     await addCapture(activeCompanyWithTwoPhones);
     await addCapture(activeCompanyWithMatchingPhone);

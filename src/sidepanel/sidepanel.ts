@@ -1,6 +1,7 @@
 import "./sidepanel.css";
 import { buildCopyConclusionText } from "../shared/conclusion";
 import { buildExcelDownload } from "../shared/excelDownload";
+import { getCaptureSource, sourceLabel } from "../shared/cicpa";
 import { formatModuleCoverage, isCoverageGap } from "../shared/coverage";
 import { emptyToNull, escapeHtml, formatFieldLabel, formatTime, getEmails, splitList } from "../shared/format";
 import { findStatusAttentionMatch, RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
@@ -278,6 +279,7 @@ function renderCaptures(): void {
               .join("；")}</p>`
           : "";
       const chips = [
+        `<span class="chip">数据源：${escapeHtml(sourceLabel(getCaptureSource(capture)))}</span>`,
         statusText ? `<span class="chip">${escapeHtml(statusText)}</span>` : "",
         attentionText ? `<span class="chip chip-warning">${escapeHtml(attentionText)}</span>` : "",
         ...capture.missingFields.map((field) => `<span class="chip chip-warning">缺失 ${escapeHtml(formatFieldLabel(field))}</span>`),

@@ -1,17 +1,23 @@
 {
   "manifest_version": 3,
   "name": "企业关联比对",
-  "description": "用于风险鸟页面的企业关联比对辅助工具。",
+  "description": "用于风鸟与中注协企业数据库页面的企业关联比对辅助工具。",
   "version": "2.0.13",
   "permissions": ["storage", "sidePanel", "tabs", "activeTab", "scripting"],
-  "host_permissions": ["https://www.riskbird.com/*"],
+  "host_permissions": [
+    "https://www.riskbird.com/*",
+    "https://zsk-cmis.cicpa.org.cn/companylibrarynew/*"
+  ],
   "background": {
     "service_worker": "assets/background.js",
     "type": "module"
   },
   "content_scripts": [
     {
-      "matches": ["https://www.riskbird.com/*"],
+      "matches": [
+        "https://www.riskbird.com/*",
+        "https://zsk-cmis.cicpa.org.cn/companylibrarynew/*"
+      ],
       "js": ["assets/content.js"],
       "run_at": "document_idle"
     }

@@ -1,5 +1,7 @@
 import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
+import { isCicpaCompanyDetailUrl } from "../shared/cicpa";
 import type { CompanyCapture, ModuleCaptureStatus } from "../shared/types";
+import { captureCicpaCompany } from "./cicpaExtractor";
 import {
   activateRiskbirdBasicTab,
   collectRiskbirdBasicPagedModules,
@@ -111,6 +113,25 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type !== "capture.currentPage.request") {
       return false;
+    }
+
+    if (isCicpaCompanyDetailUrl(window.location.href)) {
+      captureCicpaCompany(document)
+        .then((capture) => {
+          sendResponse({
+            type: "capture.currentPage.result",
+            ok: true,
+            data: capture,
+          });
+        })
+        .catch((error) => {
+          sendResponse({
+            type: "capture.currentPage.result",
+            ok: false,
+            error: error instanceof Error ? error.message : "中注协企业快照采集失败",
+          });
+        });
+      return true;
     }
 
     if (!isRiskbirdCompanyDetailPage()) {

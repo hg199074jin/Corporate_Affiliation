@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { formatCaptureState, formatModuleLabel } from "./coverage";
+import { getCaptureSource, sourceLabel } from "./cicpa";
 import { formatPersonnelChanges, getEmails } from "./format";
 import { RISK_LABELS, STRENGTH_LABELS } from "./labels";
 import type { CompanyCapture, ComparisonResult, EvidenceItem } from "./types";
@@ -98,6 +99,14 @@ function buildConclusionRows(result: ComparisonResult): Array<Record<string, str
         .join("；"),
       采集时间: new Date(result.comparedAt).toISOString(),
       来源网址: result.companies.map((company) => company.sourceUrl).join("、"),
+      数据来源: result.companies
+        .map((company) => {
+          const snapshots = Object.keys(company.sourceSnapshots ?? {});
+          return snapshots.length > 0
+            ? snapshots.map((source) => sourceLabel(source === "cicpa" ? "cicpa" : "riskbird")).join("+")
+            : sourceLabel(getCaptureSource(company));
+        })
+        .join("、"),
     },
   ];
 }
@@ -105,7 +114,14 @@ function buildConclusionRows(result: ComparisonResult): Array<Record<string, str
 function buildEvidenceRows(evidence: EvidenceItem[], companies: CompanyCapture[]): Array<Record<string, string>> {
   const hitRows = evidence.flatMap((item) =>
     item.companyNames.map((companyName, index) => {
-      const sourceRef = item.sourceRefs?.[index];
+      const companyId = item.companyIds[index];
+      const company = companies.find((entry) => entry.id === companyId);
+      const allRefs = item.sourceRefs ?? [];
+      const companyRefs = allRefs.filter((ref) => ref.companyId === companyId);
+      const refs = companyRefs.length > 0 ? companyRefs : allRefs[index] ? [allRefs[index]] : [];
+      const sourceRef = refs[0];
+      const uniqueRefValue = (selector: (ref: NonNullable<typeof sourceRef>) => string | null | undefined): string =>
+        Array.from(new Set(refs.map((ref) => selector(ref) ?? "").filter(Boolean))).join("；");
       return {
         比对字段: item.fieldLabel,
         涉及企业: companyName,
@@ -113,12 +129,19 @@ function buildEvidenceRows(evidence: EvidenceItem[], companies: CompanyCapture[]
         命中对象: item.matchedValue,
         判断类型: judgmentTypeLabel(item.strength, item.originalValues, index),
         命中说明: item.description,
-        来源页面: sourceRef?.url ?? findSourceUrl(item, index, companies),
-        来源模块: sourceRef?.module ?? sourceRef?.section ?? "",
-        公告ID: sourceRef?.announcementId ?? "",
-        公告链接: sourceRef?.announcementUrl ?? "",
-        历史年份: sourceRef?.historicalYear ?? "",
-        原始记录: sourceRef?.rawText ?? item.originalText ?? "",
+        数据来源:
+          Array.from(
+            new Set(
+              refs.map((ref) => sourceLabel(ref.source === "cicpa" ? "cicpa" : "riskbird")),
+            ),
+          ).join("+") || (company ? sourceLabel(getCaptureSource(company)) : ""),
+        跨源印证: item.crossSourceVerified ? "是（不重复计分）" : "",
+        来源页面: uniqueRefValue((ref) => ref.url) || findSourceUrl(item, index, companies),
+        来源模块: uniqueRefValue((ref) => ref.module ?? ref.section),
+        公告ID: uniqueRefValue((ref) => ref.announcementId),
+        公告链接: uniqueRefValue((ref) => ref.announcementUrl),
+        历史年份: uniqueRefValue((ref) => (ref.historicalYear ? String(ref.historicalYear) : "")),
+        原始记录: uniqueRefValue((ref) => ref.rawText) || item.originalText || "",
         规则ID: item.ruleId ?? "",
         规则版本: item.ruleVersion ?? "2.0",
         风险优先级: item.riskPriority ?? "",
@@ -162,43 +185,71 @@ function buildEvidenceRows(evidence: EvidenceItem[], companies: CompanyCapture[]
 }
 
 function buildRawRows(result: ComparisonResult): Array<Record<string, string | number>> {
-  return result.companies.map((company) => ({
-    企业名称: company.companyName,
-    登记状态: company.status ?? "",
-    成立日期: company.establishmentDate ?? "",
-    注销吊销异常状态时间: company.statusAttention?.date ?? "",
-    法定代表人: company.legalRepresentative ?? "",
-    注册地址: company.address ?? "",
-    联系电话列表: company.phones.join("、"),
-    邮箱列表: getEmails(company).join("、"),
-    股东名称列表: (company.shareholders ?? []).join("、"),
-    主要人员列表: company.executives.map((person) => `${person.name}${person.role ? `（${person.role}）` : ""}`).join("、"),
-    历史人员变更: formatPersonnelChanges(company.personnelChanges),
-    保留变更记录: (company.changeRecords ?? [])
+  return result.companies.flatMap((company) => {
+    const snapshots = Object.entries(company.sourceSnapshots ?? {}).filter(([, snapshot]) => Boolean(snapshot)) as Array<
+      ["riskbird" | "cicpa", CompanyCapture]
+    >;
+    if (snapshots.length === 0) {
+      return [rawRow(company, getCaptureSource(company), company)];
+    }
+    return snapshots.map(([source, snapshot]) => rawRow(company, source, snapshot));
+  });
+}
+
+function rawRow(
+  company: CompanyCapture,
+  source: "riskbird" | "cicpa",
+  snapshot: CompanyCapture,
+): Record<string, string | number> {
+  return {
+    数据来源: sourceLabel(source),
+    企业名称: snapshot.companyName,
+    登记状态: snapshot.status ?? "",
+    成立日期: snapshot.establishmentDate ?? "",
+    注销吊销异常状态时间: snapshot.statusAttention?.date ?? "",
+    法定代表人: snapshot.legalRepresentative ?? "",
+    注册地址: snapshot.address ?? "",
+    联系电话列表: snapshot.phones.join("、"),
+    邮箱列表: getEmails(snapshot).join("、"),
+    股东名称列表: (snapshot.shareholders ?? []).join("、"),
+    主要人员列表: snapshot.executives.map((person) => `${person.name}${person.role ? `（${person.role}）` : ""}`).join("、"),
+    历史人员变更: formatPersonnelChanges(snapshot.personnelChanges),
+    保留变更记录: (snapshot.changeRecords ?? [])
       .map((item) => `${item.date} ${item.item}：${item.before || "-"} → ${item.after || "-"}`)
       .join("；"),
-    统一社会信用代码: company.creditCode ?? "",
-    企业类型: company.companyType ?? "",
-    注册资本: company.registeredCapital ?? "",
-    股东明细: (company.shareholderDetails ?? [])
+    统一社会信用代码: snapshot.creditCode ?? "",
+    企业类型: snapshot.companyType ?? "",
+    注册资本: snapshot.registeredCapital ?? "",
+    股东明细: (snapshot.shareholderDetails ?? [])
       .map((item) => `${item.name}（${item.entityType}${item.ratioText ? `，${item.ratioText}` : ""}）`)
       .join("、"),
-    实际控制人: (company.actualControllers ?? []).map((item) => item.name).join("、"),
-    受益所有人: (company.beneficialOwners ?? []).map((item) => item.name).join("、"),
-    受益股东: (company.beneficialShareholders ?? []).map((item) => item.name).join("、"),
-    对外投资明细: (company.outboundInvestments ?? [])
+    实际控制人: (snapshot.actualControllers ?? []).map((item) => item.name).join("、"),
+    受益所有人: (snapshot.beneficialOwners ?? []).map((item) => item.name).join("、"),
+    受益股东: (snapshot.beneficialShareholders ?? []).map((item) => item.name).join("、"),
+    对外投资明细: (snapshot.outboundInvestments ?? [])
       .map((item) => `${item.companyName}${item.ratioText ? `（${item.ratioText}）` : ""}`)
       .join("、"),
-    分支机构: (company.branches ?? []).map((item) => `${item.name}${item.status ? `（${item.status}）` : ""}`).join("、"),
-    所属集团: (company.groupAffiliations ?? []).map((item) => item.groupName).join("、"),
-    招投标记录: (company.biddingRecords ?? []).map((item) => `${item.date ?? ""} ${item.title}`).join("；"),
-    行政许可: (company.administrativeLicenses ?? []).map((item) => `${item.certificateNo} ${item.name ?? ""}`).join("；"),
-    招聘信息: (company.recruitmentRecords ?? []).map((item) => `${item.publishDate ?? ""} ${item.position} ${item.location ?? ""}`).join("；"),
-    资质证书: (company.qualificationCertificates ?? []).map((item) => `${item.certificateNo} ${item.name ?? ""} ${item.status ?? ""}`).join("；"),
-    官网: company.website ?? "",
-    URL: company.sourceUrl,
-    采集时间: new Date(company.capturedAt).toISOString(),
-  }));
+    分支机构: (snapshot.branches ?? []).map((item) => `${item.name}${item.status ? `（${item.status}）` : ""}`).join("、"),
+    所属集团: (snapshot.groupAffiliations ?? []).map((item) => item.groupName).join("、"),
+    招投标记录: (snapshot.biddingRecords ?? []).map((item) => `${item.date ?? ""} ${item.title}`).join("；"),
+    行政许可: (snapshot.administrativeLicenses ?? []).map((item) => `${item.certificateNo} ${item.name ?? ""}`).join("；"),
+    招聘信息: (snapshot.recruitmentRecords ?? []).map((item) => `${item.publishDate ?? ""} ${item.position} ${item.location ?? ""}`).join("；"),
+    资质证书: (snapshot.qualificationCertificates ?? []).map((item) => `${item.certificateNo} ${item.name ?? ""} ${item.status ?? ""}`).join("；"),
+    官网: snapshot.website ?? "",
+    网站备案: (snapshot.websiteRecords ?? [])
+      .map((item) => `${item.domain}${item.icpNumber ? `（${item.icpNumber}）` : ""}`)
+      .join("、"),
+    知识产权记录: (snapshot.intellectualPropertyRecords ?? [])
+      .map((item) => `${item.kind}:${item.identifier}${item.name ? ` ${item.name}` : ""}`)
+      .join("；"),
+    司法记录: (snapshot.judicialRecords ?? [])
+      .map((item) => `${item.category}:${item.caseNo ?? item.title ?? ""}`)
+      .join("；"),
+    担保融资记录: [...(snapshot.guaranteeRecords ?? []).map((item) => `${item.kind}:${item.party ?? ""}/${item.counterparty ?? ""}`), ...(snapshot.financingRecords ?? []).map((item) => `融资:${item.eventDate ?? ""} ${item.title}`)].join("；"),
+    URL: snapshot.sourceUrl,
+    采集时间: new Date(snapshot.capturedAt).toISOString(),
+    原始快照主体: source === getCaptureSource(company) ? "主快照" : "补充快照",
+  };
 }
 
 function buildPairRows(result: ComparisonResult): Array<Record<string, string | number>> {

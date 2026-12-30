@@ -1,7 +1,7 @@
 import { addCapture, clearCaptures, generateComparison, getCurrentState, openDetail } from "./session";
 import { readCurrentComparison, readHistory, readProjects, writeCurrentComparison, writeHistory, writeProjects } from "./storage";
 import { recomputeResultWithReviews } from "../shared/review";
-import { isRiskbirdCompanyDetailUrl } from "../shared/riskbird";
+import { isSupportedCaptureUrl } from "../shared/cicpa";
 import type { CaptureCurrentPageResult, ExtensionRequest, ExtensionResult } from "../shared/types";
 
 export async function handleExtensionMessage(message: ExtensionRequest): Promise<ExtensionResult | CaptureCurrentPageResult> {
@@ -122,8 +122,12 @@ async function captureCurrentTab(): Promise<CaptureCurrentPageResult> {
     return { type: "capture.currentPage.result", ok: false, error: "未找到当前标签页" };
   }
 
-  if (!isRiskbirdCompanyDetailUrl(tab.url)) {
-    return { type: "capture.currentPage.result", ok: false, error: "当前页面不是风险鸟企业详情页" };
+  if (!isSupportedCaptureUrl(tab.url)) {
+    return {
+      type: "capture.currentPage.result",
+      ok: false,
+      error: "当前页面不是风鸟企业详情页或中注协企业数据库快照页",
+    };
   }
 
   let response: CaptureCurrentPageResult;

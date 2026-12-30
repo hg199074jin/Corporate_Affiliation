@@ -50,6 +50,19 @@ interface EvidenceFact {
 
 export function buildCopyConclusionText(result: ComparisonResult): string {
   const scope = result.companies.map((company) => company.companyName).join("、");
+  const sources = new Set(
+    result.companies.flatMap((company) =>
+      company.sourceSnapshots
+        ? Object.keys(company.sourceSnapshots)
+        : [company.source ?? "riskbird"],
+    ),
+  );
+  const sourceText =
+    sources.has("cicpa") && sources.has("riskbird")
+      ? "风鸟/中注协企业数据库（同花顺）公开网页信息"
+      : sources.has("cicpa")
+        ? "中注协企业数据库（同花顺）公开网页信息"
+        : "风鸟免费网页公开信息";
   const activeEvidence = result.evidence.filter((item) => item.reviewStatus !== "excluded");
   const matchedFacts =
     activeEvidence.length > 0
@@ -66,7 +79,7 @@ export function buildCopyConclusionText(result: ComparisonResult): string {
     `高关注状态：${statusFacts}`,
     ...(excludedCount > 0 ? [`人工核查：已排除 ${excludedCount} 条证据（原始证据与排除决定保留在证据明细）。`] : []),
     "建议进一步核查：请结合实际控制人、联系方式、办公地址、资金流水、合同签署、发票开具和货物流向，对关联关系及交易真实性执行进一步核查。",
-    "核查口径：以上为基于风鸟免费网页公开信息的关联筛查线索，不代表法定关联方或违法认定；字段未采集/未展示不等于没有关联，请结合业务发生日期与原始资料核实。",
+    `核查口径：以上为基于${sourceText}的关联筛查线索，不代表法定关联方或违法认定；第三方聚合快照仅作辅助取证，必要时回查官方公示或原始文书；字段未采集/未展示不等于没有关联，请结合业务发生日期与原始资料核实。`,
   ].join("\n");
 }
 

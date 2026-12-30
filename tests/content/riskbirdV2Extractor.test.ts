@@ -144,6 +144,37 @@ describe("riskbird V2 module extraction", () => {
     expect(fields.addressRecords?.some((item) => item.kind === "business" && item.address.includes("经营路10号"))).toBe(true);
     expect(fields.moduleStatus?.shareholders.state).toBe("loaded");
   });
+
+  it("extracts real bidding detail links, announcement ids and raw row text", () => {
+    const dom = new JSDOM(
+      `
+      <table>
+        <thead><tr><th>序号</th><th>公告标题</th><th>企业角色</th><th>招标方</th><th>公告类型</th><th>地区</th><th>公告日期</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>1</td>
+            <td><a href="/detail/bidding/ABC123?year=2024">某采购项目公告</a></td>
+            <td>投标方</td><td>某采购人</td><td>中标公告</td><td>河南</td><td>2024-04-20</td>
+            <td><a href="/detail/bidding/ABC123?year=2024">详情</a></td>
+          </tr>
+        </tbody>
+      </table>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    const fields = extractRiskbirdV2Fields(document, document.body.textContent ?? "", null, []);
+    const bid = fields.biddingRecords?.[0];
+
+    expect(bid).toMatchObject({
+      title: "某采购项目公告",
+      role: "投标方",
+      announcementId: "ABC123",
+      detailUrl: "https://www.riskbird.com/detail/bidding/ABC123?year=2024",
+    });
+    expect(bid?.rawText).toContain("投标方");
+    expect(bid?.rawText).toContain("2024-04-20");
+  });
 });
 
 describe("Riskbird business-information tab supplement", () => {

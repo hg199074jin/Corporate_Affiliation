@@ -13,7 +13,14 @@ import {
   analyzePublicEvents,
   buildPairAssessments,
 } from "./v2Rules";
-import type { CompanyCapture, ComparisonResult, EvidenceItem, EvidenceKind, RiskLevel } from "./types";
+import type {
+  CompanyCapture,
+  ComparisonResult,
+  EvidenceItem,
+  EvidenceKind,
+  EvidenceSourceRef,
+  RiskLevel,
+} from "./types";
 
 interface ComparablePerson {
   normalized: string;
@@ -146,6 +153,7 @@ export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.
         effectivePeriod: item.draft.effectivePeriod,
         asOfPurchaseStatus: item.draft.asOfPurchaseStatus,
         originalText: item.draft.originalText,
+        sourceRefs: item.draft.sourceRefs,
       }),
     );
   }
@@ -279,6 +287,7 @@ function comparePair(first: PreparedCompany, second: PreparedCompany): EvidenceI
         effectivePeriod: draft.effectivePeriod,
         asOfPurchaseStatus: draft.asOfPurchaseStatus,
         originalText: draft.originalText,
+        sourceRefs: draft.sourceRefs,
       }),
     );
   }
@@ -632,6 +641,7 @@ function compareAddresses(first: PreparedCompany, second: PreparedCompany): Evid
         effectivePeriod: exactDraft.effectivePeriod,
         asOfPurchaseStatus: exactDraft.asOfPurchaseStatus,
         originalText: exactDraft.originalText,
+        sourceRefs: exactDraft.sourceRefs,
       }),
     ];
   }
@@ -764,6 +774,7 @@ function makeEvidence(input: {
   effectivePeriod?: { start: string | null; end: string | null } | null;
   asOfPurchaseStatus?: "valid" | "possible" | "sequential" | "current_only" | "unknown";
   originalText?: string;
+  sourceRefs?: EvidenceSourceRef[];
 }): EvidenceItem {
   const ruleId = input.ruleId ?? DEFAULT_RULE_IDS[input.kind];
   const riskPriority =
@@ -793,13 +804,15 @@ function makeEvidence(input: {
     relationType: input.relationType ?? input.kind,
     effectivePeriod: input.effectivePeriod ?? null,
     asOfPurchaseStatus: input.asOfPurchaseStatus ?? "current_only",
-    sourceRefs: input.companies.map((company) => ({
-      companyId: company.id,
-      url: company.sourceUrl,
-      section: input.fieldLabel,
-      capturedAt: company.capturedAt,
-      rawText: input.originalText,
-    })),
+    sourceRefs:
+      input.sourceRefs ??
+      input.companies.map((company) => ({
+        companyId: company.id,
+        url: company.sourceUrl,
+        section: input.fieldLabel,
+        capturedAt: company.capturedAt,
+        rawText: input.originalText,
+      })),
     originalText: input.originalText ?? input.originalValues.join("；"),
     riskPriority,
     reviewStatus: "unreviewed",

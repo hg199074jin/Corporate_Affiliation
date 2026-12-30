@@ -104,26 +104,34 @@ function buildConclusionRows(result: ComparisonResult): Array<Record<string, str
 
 function buildEvidenceRows(evidence: EvidenceItem[], companies: CompanyCapture[]): Array<Record<string, string>> {
   const hitRows = evidence.flatMap((item) =>
-    item.companyNames.map((companyName, index) => ({
-      比对字段: item.fieldLabel,
-      涉及企业: companyName,
-      字段值: item.originalValues[index] ?? item.matchedValue,
-      命中对象: item.matchedValue,
-      判断类型: judgmentTypeLabel(item.strength, item.originalValues, index),
-      命中说明: item.description,
-      来源页面: findSourceUrl(item, index, companies),
-      规则ID: item.ruleId ?? "",
-      规则版本: item.ruleVersion ?? "2.0",
-      风险优先级: item.riskPriority ?? "",
-      证据可信度: item.evidenceConfidence ?? "",
-      身份口径: item.identityStatus ?? "",
-      关系类型: item.relationType ?? "",
-      采购时点状态: item.asOfPurchaseStatus ?? "",
-      采购时点说明: item.asOfPurchaseNote ?? "",
-      原始文本: item.originalText ?? "",
-      人工核查状态: item.reviewStatus ?? "unreviewed",
-      排除原因: item.exclusionReason ?? "",
-    })),
+    item.companyNames.map((companyName, index) => {
+      const sourceRef = item.sourceRefs?.[index];
+      return {
+        比对字段: item.fieldLabel,
+        涉及企业: companyName,
+        字段值: item.originalValues[index] ?? item.matchedValue,
+        命中对象: item.matchedValue,
+        判断类型: judgmentTypeLabel(item.strength, item.originalValues, index),
+        命中说明: item.description,
+        来源页面: sourceRef?.url ?? findSourceUrl(item, index, companies),
+        来源模块: sourceRef?.module ?? sourceRef?.section ?? "",
+        公告ID: sourceRef?.announcementId ?? "",
+        公告链接: sourceRef?.announcementUrl ?? "",
+        历史年份: sourceRef?.historicalYear ?? "",
+        原始记录: sourceRef?.rawText ?? item.originalText ?? "",
+        规则ID: item.ruleId ?? "",
+        规则版本: item.ruleVersion ?? "2.0",
+        风险优先级: item.riskPriority ?? "",
+        证据可信度: item.evidenceConfidence ?? "",
+        身份口径: item.identityStatus ?? "",
+        关系类型: item.relationType ?? "",
+        采购时点状态: item.asOfPurchaseStatus ?? "",
+        采购时点说明: item.asOfPurchaseNote ?? "",
+        原始文本: item.originalText ?? "",
+        人工核查状态: item.reviewStatus ?? "unreviewed",
+        排除原因: item.exclusionReason ?? "",
+      };
+    }),
   );
 
   const notHitRows = companies.flatMap((company) =>

@@ -83,12 +83,12 @@
 | I05 | 共同实控/受益人/投资平台/分支及跨层图谱 | commonController/commonBeneficialOwner/commonInvestment/branch 证据+关系图谱；跨层路径未实现 | 🟡 |
 | I06 | 跨 N 个询价企业形成关联簇 | 项目批次统计+关系图谱（单次记录）；无跨批次实体聚类 | 🟡 |
 | I07 | 共同持有/转让资产、知识产权、经营资源 | 未实现 | ❌ |
-| B01 | 同一具体招投标项目/候选名单 | biddingRecords 提取 + commonBidding（标题+招标方+日期）suspicious；v2Rules.test | ✅ |
+| B01 | 同一具体招投标项目/候选名单 | 招投标提取保存公告ID/详情链接/原始行；commonBidding 仅标题+招标方+日期时明示「相似候选、未核实同一公告」（low confidence），真实公告ID/详情页一致且双方角色披露才提升为同一公告（high confidence），不推定为串标；v2Rules/提取器测试覆盖候选与确证反例 | ✅ |
 | B02 | 重复供应商组合/固定成交/陪跑/轮流成交 | projects fixedCombinations ≥2 次统计 + fixedCombinationAlerts ≥3 次提示；项目面板展示；成交/陪跑/轮流模式未实现 | 🟡 |
 | B03 | 招投标公开联系人跨企业重合 | 未抓公告详情联系人 | ❌ |
 | B04 | 共同专利/软著/商标/许可转让 | 未提取知识产权表 | ❌ |
 | B05 | 专利发明人/技术骨干重合 | 未实现 | ❌ |
-| B06 | 行政许可/资质证书编号重复/持证人员流动 | administrativeLicenses + commonLicense 相同证书号 suspicious；v2Rules.test | 🟡 仅编号重复，人员流动未做 |
+| B06 | 行政许可/资质证书编号重复/持证人员流动 | administrativeLicenses + commonLicense 相同证书号 suspicious；sourceRefs 保留经营信息-行政许可模块、原始许可记录、年份；v2Rules.test | 🟡 仅编号重复，人员流动未做 |
 | B07 | 招聘联系方式/地址/职位相似 | 未提取招聘数据 | ❌ |
 | B08 | 网站/域名/ICP/公众号/店铺主体交叉 | 未提取 | ❌ |
 | B09 | 共用网站/集团兄弟/联合体/渠道 | 未实现 | ❌ |

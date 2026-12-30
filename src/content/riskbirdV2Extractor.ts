@@ -21,6 +21,7 @@ import type {
 interface TableData {
   headers: string[];
   rows: string[][];
+  links?: Array<Array<string | null>>;
 }
 
 export type RiskbirdPagedModuleKey =
@@ -690,7 +691,7 @@ function moduleDedupeKey(key: RiskbirdPagedModuleKey, item: unknown): string {
     case "partners":
       return `${row.name ?? ""}|${row.role ?? ""}`;
     case "biddingRecords":
-      return `${row.title ?? ""}|${row.tenderer ?? ""}|${row.date ?? ""}`;
+      return `${row.announcementId ?? row.detailUrl ?? ""}|${row.title ?? ""}|${row.tenderer ?? ""}|${row.date ?? ""}`;
     case "administrativeLicenses":
       return `${row.certificateNo ?? ""}|${row.name ?? ""}`;
     case "customers":
@@ -1266,10 +1267,26 @@ function collectTables(root: ParentNode): TableData[] {
         headerCells.length > 0
           ? headerCells.map(cleanCellText)
           : Array.from(table.querySelectorAll("tbody tr:first-child th, tbody tr:first-child td")).map(cleanCellText);
-      const rows = Array.from(table.querySelectorAll("tbody tr")).map((row) =>
+      const rowElements = Array.from(table.querySelectorAll("tbody tr"));
+      const rows = rowElements.map((row) =>
         Array.from(row.querySelectorAll("td, th")).map(cleanCellText),
       );
-      return { headers, rows };
+      const links = rowElements.map((row) =>
+        Array.from(row.querySelectorAll("td, th")).map((cell) => {
+          const anchor = cell.querySelector<HTMLAnchorElement>("a[href]");
+          const raw = anchor?.getAttribute("href")?.trim();
+          if (!raw || raw === "#" || /^javascript:/i.test(raw)) {
+            return null;
+          }
+          try {
+            const base = table.ownerDocument?.location?.href || "https://www.riskbird.com";
+            return new URL(raw, base).href;
+          } catch {
+            return raw;
+          }
+        }),
+      );
+      return { headers, rows, links };
     })
     .filter((table) => table.headers.some(Boolean));
 }
@@ -1595,22 +1612,64 @@ function extractBiddingRecords(tables: TableData[]): BiddingRecord[] {
     const regionIndex = findHeader(table.headers, [/地区/]);
     const dateIndex = findHeader(table.headers, [/公告日期|发布日期/]);
     const contentIndex = findHeader(table.headers, [/^内容$/]);
-    for (const row of table.rows) {
+    for (let rowIndex = 0; rowIndex < table.rows.length; rowIndex += 1) {
+      const row = table.rows[rowIndex];
       const title = cellValue(row, titleIndex);
       if (title) {
+        const rowLinks = table.links?.[rowIndex] ?? [];
+        const detailUrl =
+          (contentIndex >= 0 ? rowLinks[contentIndex] : null) ??
+          rowLinks[titleIndex] ??
+          rowLinks.find((link) => Boolean(link)) ??
+          null;
+        const announcementId = extractAnnouncementIdFromUrl(detailUrl);
+        const role = cellValue(row, roleIndex);
+        const tenderer = cellValue(row, tendererIndex);
+        const announceType = cellValue(row, typeIndex);
+        const region = cellValue(row, regionIndex);
+        const date = cellValue(row, dateIndex);
+        const content = cellValue(row, contentIndex);
         results.push({
           title,
-          role: cellValue(row, roleIndex),
-          tenderer: cellValue(row, tendererIndex),
-          announceType: cellValue(row, typeIndex),
-          region: cellValue(row, regionIndex),
-          date: cellValue(row, dateIndex),
-          content: cellValue(row, contentIndex),
+          role,
+          tenderer,
+          announceType,
+          region,
+          date,
+          content,
+          announcementId,
+          detailUrl,
+          rawText: [title, role ?? "-", tenderer ?? "-", announceType ?? "-", region ?? "-", date ?? "-", content ?? "-"].join(" | "),
         });
       }
     }
   }
-  return dedupeBy(results, (item) => `${item.title}|${item.tenderer ?? ""}|${item.date ?? ""}`);
+  return dedupeBy(
+    results,
+    (item) =>
+      `${item.announcementId ?? item.detailUrl ?? ""}|${item.title}|${item.tenderer ?? ""}|${item.date ?? ""}`,
+  );
+}
+
+function extractAnnouncementIdFromUrl(url: string | null | undefined): string | null {
+  if (!url) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    for (const key of ["announcementId", "noticeId", "bulletinId", "bidId", "ggId", "id"]) {
+      const value = parsed.searchParams.get(key);
+      if (value) {
+        return value;
+      }
+    }
+    const pathMatch = parsed.pathname.match(
+      /\/(?:bidding|bid|announcement|notice|bulletin|tender)\/([A-Za-z0-9_-]{4,})/i,
+    );
+    return pathMatch?.[1] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function extractAdministrativeLicenses(tables: TableData[]): AdministrativeLicense[] {

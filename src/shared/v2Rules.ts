@@ -2,8 +2,11 @@ import { compareAddresses, coreDetail, parseAddress } from "./address";
 import { evidenceAppliesToPair, scoreEvidenceFacts } from "./scoring";
 import type {
   CompanyCapture,
+  AdministrativeLicense,
+  BiddingRecord,
   EvidenceItem,
   EvidenceKind,
+  EvidenceSourceRef,
   EvidenceStrength,
   PairAssessment,
   RiskLevel,
@@ -27,6 +30,7 @@ export interface RuleEvidenceDraft {
   effectivePeriod?: { start: string | null; end: string | null } | null;
   asOfPurchaseStatus?: "valid" | "possible" | "sequential" | "current_only" | "unknown";
   originalText?: string;
+  sourceRefs?: EvidenceSourceRef[];
 }
 
 export function analyzeCurrentAddressDraft(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {
@@ -276,30 +280,61 @@ export function analyzeEquityAndControl(first: CompanyCapture, second: CompanyCa
 
 export function analyzePublicEvents(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft[] {
   const drafts: RuleEvidenceDraft[] = [];
-  const firstBids = new Map(
-    (first.biddingRecords ?? []).map((item) => [compactName(`${item.title}|${item.tenderer ?? ""}|${item.date ?? ""}`), item]),
-  );
+  const firstByAnnouncement = new Map<string, BiddingRecord>();
+  const firstByCandidate = new Map<string, BiddingRecord>();
+  for (const item of first.biddingRecords ?? []) {
+    const announcementKey = biddingAnnouncementKey(item);
+    if (announcementKey) {
+      firstByAnnouncement.set(announcementKey, item);
+    }
+    const candidateKey = biddingCandidateKey(item);
+    if (candidateKey) {
+      firstByCandidate.set(candidateKey, item);
+    }
+  }
   for (const bid of second.biddingRecords ?? []) {
-    const key = compactName(`${bid.title}|${bid.tenderer ?? ""}|${bid.date ?? ""}`);
-    const other = firstBids.get(key);
+    const announcementKey = biddingAnnouncementKey(bid);
+    const candidateKey = biddingCandidateKey(bid);
+    const announcementOther = announcementKey ? firstByAnnouncement.get(announcementKey) : undefined;
+    const other = announcementOther ?? (candidateKey ? firstByCandidate.get(candidateKey) : undefined);
     if (!other) {
       continue;
     }
+    const announcementMatched = Boolean(announcementOther);
+    const bothRolesDisclosed = hasDisclosedBiddingRole(other.role) && hasDisclosedBiddingRole(bid.role);
+    const confirmed = announcementMatched && bothRolesDisclosed;
+    const basis = announcementMatched
+      ? other.announcementId && bid.announcementId
+        ? `公告ID ${bid.announcementId}`
+        : "公告详情页链接一致"
+      : "仅标题、招标方、日期相似";
+    const roles = `${other.role ?? "未披露"} / ${bid.role ?? "未披露"}`;
+    const description = confirmed
+      ? `两家企业招投标记录匹配到同一公告标识/详情页（${basis}）：${bid.title}（招标方：${bid.tenderer ?? "未披露"}，公告日期：${bid.date ?? "未披露"}，披露角色：${roles}）；仅表明公开记录中的参与角色线索，不推定为串标或违法`
+      : `招投标记录相似候选（${basis}${announcementMatched ? "，但企业角色披露不完整" : "，未核实同一公告 ID/详情页"}）：${bid.title}（招标方：${bid.tenderer ?? "未披露"}，公告日期：${bid.date ?? "未披露"}，披露角色：${roles}）；不能直接认定为同一公告或均为投标人，需人工核对原公告及角色，不推定为串标或违法`;
     drafts.push({
       kind: "commonBidding",
       strength: "suspicious",
       riskLevel: "low",
-      fieldLabel: "共同招投标记录",
+      fieldLabel: confirmed ? "同一招投标公告（公告标识/详情页匹配）" : "招投标公告相似候选（未核实同一公告）",
       matchedValue: bid.title,
-      originalValues: [`${other.role ?? "角色未披露"}（${other.date ?? "日期未披露"}）`, `${bid.role ?? "角色未披露"}（${bid.date ?? "日期未披露"}）`],
-      normalizedValues: [key],
-      description: `两家企业出现在同一公开招投标公告：${bid.title}（招标方：${bid.tenderer ?? "未披露"}，公告日期：${bid.date ?? "未披露"}，角色：${other.role ?? "-"}/${bid.role ?? "-"}）；仅表明共同参与公开项目，不推定为串标或违法`,
+      originalValues: [
+        `${other.role ?? "角色未披露"}（${other.date ?? "日期未披露"}）`,
+        `${bid.role ?? "角色未披露"}（${bid.date ?? "日期未披露"}）`,
+      ],
+      normalizedValues: [announcementMatched && announcementKey ? announcementKey : candidateKey],
+      description,
       ruleId: "B01",
-      riskPriority: "L",
-      evidenceConfidence: "medium",
-      relationType: "same_bidding_announcement",
+      riskPriority: confirmed ? "M" : "L",
+      identityStatus: confirmed ? "announcement_id_or_detail_url" : "candidate_title_tenderer_date",
+      evidenceConfidence: confirmed ? "high" : "low",
+      relationType: confirmed ? "same_bidding_announcement" : "bidding_announcement_candidate",
       asOfPurchaseStatus: "unknown",
-      originalText: bid.title,
+      originalText: `${biddingRawText(other)} / ${biddingRawText(bid)}`,
+      sourceRefs: [
+        buildBiddingSourceRef(first, other),
+        buildBiddingSourceRef(second, bid),
+      ],
     });
   }
 
@@ -323,11 +358,112 @@ export function analyzePublicEvents(first: CompanyCapture, second: CompanyCaptur
       evidenceConfidence: "medium",
       relationType: "same_license_certificate",
       asOfPurchaseStatus: "unknown",
-      originalText: `${other.name ?? ""} / ${license.name ?? ""}`,
+      originalText: `${licenseRawText(other)} / ${licenseRawText(license)}`,
+      sourceRefs: [
+        buildLicenseSourceRef(first, other),
+        buildLicenseSourceRef(second, license),
+      ],
     });
   }
 
   return dedupeDrafts(drafts);
+}
+
+function biddingAnnouncementKey(item: BiddingRecord): string | null {
+  const announcementId = item.announcementId?.trim();
+  if (announcementId) {
+    return `id:${announcementId.toLowerCase()}`;
+  }
+  if (item.detailUrl) {
+    try {
+      const parsed = new URL(item.detailUrl);
+      parsed.hash = "";
+      const normalized = parsed.toString().replace(/\/$/, "");
+      if (normalized && normalized !== "https://www.riskbird.com") {
+        return `url:${normalized.toLowerCase()}`;
+      }
+    } catch {
+      const raw = item.detailUrl.trim();
+      if (raw) {
+        return `url:${raw.toLowerCase()}`;
+      }
+    }
+  }
+  return null;
+}
+
+function biddingCandidateKey(item: BiddingRecord): string {
+  if (!item.title) {
+    return "";
+  }
+  return compactName(`${item.title}|${item.tenderer ?? ""}|${item.date ?? ""}`);
+}
+
+function hasDisclosedBiddingRole(role: string | null | undefined): boolean {
+  const text = cleanCompact(role ?? "");
+  return Boolean(text) && !/^(?:-|—|未披露|未知|暂无)$/.test(text);
+}
+
+function biddingRawText(item: BiddingRecord): string {
+  return (
+    item.rawText ??
+    [
+      item.title,
+      item.role ?? "角色未披露",
+      item.tenderer ?? "招标方未披露",
+      item.announceType ?? "公告类型未披露",
+      item.region ?? "地区未披露",
+      item.date ?? "公告日期未披露",
+      item.content ?? "内容未披露",
+    ].join(" | ")
+  );
+}
+
+function yearFromDateText(value: string | null | undefined): number | null {
+  const matched = (value ?? "").match(/(20\d{2})/);
+  return matched ? Number(matched[1]) : null;
+}
+
+function buildBiddingSourceRef(company: CompanyCapture, item: BiddingRecord) {
+  const announcementUrl = item.detailUrl ?? null;
+  return {
+    companyId: company.id,
+    url: announcementUrl ?? company.sourceUrl,
+    section: "经营信息-招投标",
+    module: "经营信息-招投标",
+    capturedAt: company.capturedAt,
+    rawText: biddingRawText(item),
+    announcementId: item.announcementId ?? null,
+    announcementUrl,
+    historicalYear: yearFromDateText(item.date),
+    recordLabel: `${item.date ?? "公告日期未披露"}｜角色：${item.role ?? "未披露"}｜${item.title}`,
+  };
+}
+
+function licenseRawText(item: AdministrativeLicense): string {
+  return [
+    item.certificateNo,
+    item.name ?? "证书名称未披露",
+    item.content ?? "许可内容未披露",
+    item.authority ?? "许可机关未披露",
+    item.validFrom ?? "有效期自未披露",
+    item.validTo ?? "有效期至未披露",
+  ].join(" | ");
+}
+
+function buildLicenseSourceRef(company: CompanyCapture, item: AdministrativeLicense) {
+  return {
+    companyId: company.id,
+    url: company.sourceUrl,
+    section: "经营信息-行政许可",
+    module: "经营信息-行政许可",
+    capturedAt: company.capturedAt,
+    rawText: licenseRawText(item),
+    announcementId: null,
+    announcementUrl: null,
+    historicalYear: yearFromDateText(item.validFrom),
+    recordLabel: `${item.certificateNo}｜${item.name ?? "证书名称未披露"}`,
+  };
 }
 
 export function analyzeBusinessScope(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {

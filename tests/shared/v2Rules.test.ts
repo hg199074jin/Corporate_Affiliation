@@ -242,4 +242,102 @@ describe("v2 equity, control and public event rules", () => {
     const legacyUnverified = compareCompanies([a, { ...b, moduleStatus: undefined }], 8703);
     expect(legacyUnverified.evidence.some((item) => item.kind === "commonPersonnelTeam")).toBe(false);
   });
+
+  it("keeps title/tenderer/date bidding matches as explicit candidates without asserting the same announcement", () => {
+    const first = company("companyA", {
+      companyName: "甲公司",
+      biddingRecords: [
+        {
+          title: "某采购项目公告",
+          role: "投标方",
+          tenderer: "某采购人",
+          announceType: "中标公告",
+          region: "河南",
+          date: "2024-04-20",
+          content: "详情",
+          rawText: "某采购项目公告 | 投标方 | 某采购人 | 2024-04-20",
+        },
+      ],
+    });
+    const second = company("companyB", {
+      companyName: "乙公司",
+      biddingRecords: [
+        {
+          title: "某采购项目公告",
+          role: "投标方",
+          tenderer: "某采购人",
+          announceType: "中标公告",
+          region: "河南",
+          date: "2024-04-20",
+          content: "详情",
+          rawText: "某采购项目公告 | 投标方 | 某采购人 | 2024-04-20",
+        },
+      ],
+    });
+    const result = compareCompanies([first, second], 8800);
+    const hit = result.evidence.find((item) => item.kind === "commonBidding");
+
+    expect(hit?.ruleId).toBe("B01");
+    expect(hit?.fieldLabel).toContain("候选");
+    expect(hit?.description).toContain("相似候选");
+    expect(hit?.description).toContain("未核实同一公告");
+    expect(hit?.description).toContain("不能直接认定为同一公告或均为投标人");
+    expect(hit?.relationType).toBe("bidding_announcement_candidate");
+    expect(hit?.evidenceConfidence).toBe("low");
+    expect(hit?.sourceRefs).toHaveLength(2);
+    expect(hit?.sourceRefs?.every((ref) => ref.module === "经营信息-招投标")).toBe(true);
+    expect(hit?.sourceRefs?.every((ref) => ref.announcementId === null && ref.announcementUrl === null)).toBe(true);
+    expect(hit?.sourceRefs?.[0].url).toBe(first.sourceUrl);
+    expect(hit?.sourceRefs?.[0].rawText).toContain("2024-04-20");
+    expect(hit?.sourceRefs?.[0].historicalYear).toBe(2024);
+  });
+
+  it("promotes bidding evidence only with matching real announcement id/detail URL and disclosed roles", () => {
+    const detailUrl = "https://www.riskbird.com/detail/bidding/ABC123?year=2024";
+    const bid = {
+      title: "某采购项目公告",
+      role: "投标方",
+      tenderer: "某采购人",
+      announceType: "中标公告",
+      region: "河南",
+      date: "2024-04-20",
+      content: "详情",
+      announcementId: "ABC123",
+      detailUrl,
+      rawText: "原始记录：某采购项目公告 | 投标方 | 某采购人 | 2024-04-20",
+    };
+    const first = company("companyA", { companyName: "甲公司", biddingRecords: [bid] });
+    const second = company("companyB", { companyName: "乙公司", biddingRecords: [bid] });
+    const confirmed = compareCompanies([first, second], 8801).evidence.find(
+      (item) => item.kind === "commonBidding",
+    );
+
+    expect(confirmed?.fieldLabel).toContain("同一招投标公告");
+    expect(confirmed?.description).toContain("公告ID ABC123");
+    expect(confirmed?.description).toContain("披露角色");
+    expect(confirmed?.relationType).toBe("same_bidding_announcement");
+    expect(confirmed?.evidenceConfidence).toBe("high");
+    expect(confirmed?.sourceRefs?.[0]).toMatchObject({
+      module: "经营信息-招投标",
+      url: detailUrl,
+      announcementId: "ABC123",
+      announcementUrl: detailUrl,
+      historicalYear: 2024,
+      rawText: bid.rawText,
+    });
+
+    const missingRole = { ...bid, role: null };
+    const candidate = compareCompanies(
+      [
+        company("companyA", { companyName: "甲公司", biddingRecords: [missingRole] }),
+        company("companyB", { companyName: "乙公司", biddingRecords: [missingRole] }),
+      ],
+      8802,
+    ).evidence.find((item) => item.kind === "commonBidding");
+
+    expect(candidate?.fieldLabel).toContain("候选");
+    expect(candidate?.description).toContain("企业角色披露不完整");
+    expect(candidate?.evidenceConfidence).toBe("low");
+    expect(candidate?.relationType).toBe("bidding_announcement_candidate");
+  });
 });

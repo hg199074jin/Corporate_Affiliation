@@ -104,6 +104,9 @@ export interface BiddingRecord {
   region: string | null;
   date: string | null;
   content: string | null;
+  announcementId?: string | null;
+  detailUrl?: string | null;
+  rawText?: string | null;
 }
 
 export interface AdministrativeLicense {
@@ -273,12 +276,25 @@ export interface EvidenceItem {
   effectivePeriod?: { start: string | null; end: string | null } | null;
   asOfPurchaseStatus?: "valid" | "possible" | "sequential" | "current_only" | "unknown";
   asOfPurchaseNote?: string;
-  sourceRefs?: Array<{ companyId: string; url: string; section: string; capturedAt: number; rawText?: string }>;
+  sourceRefs?: EvidenceSourceRef[];
   originalText?: string;
   riskPriority?: "H" | "M" | "L" | "info" | "dedup";
   reviewStatus?: "unreviewed" | "confirmed" | "excluded";
   exclusionReason?: string;
   centralAddressHint?: boolean;
+}
+
+export interface EvidenceSourceRef {
+  companyId: string;
+  url: string;
+  section: string;
+  capturedAt: number;
+  rawText?: string;
+  module?: string;
+  announcementId?: string | null;
+  announcementUrl?: string | null;
+  historicalYear?: number | null;
+  recordLabel?: string;
 }
 
 export interface PairAssessment {

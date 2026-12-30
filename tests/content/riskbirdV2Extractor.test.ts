@@ -846,4 +846,51 @@ describe("Riskbird pagination and capture coverage", () => {
     expect(status?.note).toContain("数据未刷新");
     expect(status?.note).toContain("有限重试1次");
   });
+
+  it("clicks the page-provided reload button once when a module remains skeleton and then reads real rows", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-menu-column-item">分支机构 2</div>
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">分支机构</div>
+        <table>
+          <thead><tr><th>序号</th><th>分支机构名称</th><th>负责人</th><th>成立日期</th><th>状态</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td></tr>
+            <tr><td>2</td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td></tr>
+          </tbody>
+        </table>
+        <button type="button">重新加载</button>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    dom.window.scrollTo = (() => undefined) as typeof dom.window.scrollTo;
+    const button = document.querySelector("button")!;
+    let clicks = 0;
+    button.addEventListener("click", () => {
+      clicks += 1;
+      document.querySelector("tbody")!.innerHTML = `
+        <tr><td>1</td><td>分支机构甲有限公司</td><td>负责人甲</td><td>2020-01-01</td><td>在营</td></tr>
+        <tr><td>2</td><td>分支机构乙有限公司</td><td>负责人乙</td><td>2021-01-01</td><td>在营</td></tr>
+      `;
+    });
+
+    const result = await collectRiskbirdBasicPagedModules(document, 20, {
+      reloadOnSkeleton: true,
+      readyTimeoutMs: 600,
+      naturalWaitMs: 100,
+    });
+
+    expect(clicks).toBe(1);
+    expect(result.fields.branches).toHaveLength(2);
+    expect(result.fields.moduleStatus?.branches).toMatchObject({
+      state: "loaded",
+      expected: 2,
+      collected: 2,
+      pages: 1,
+      visitedPages: 1,
+    });
+  });
 });

@@ -131,9 +131,13 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
         if (personnelChanges.coverage) {
           capture.moduleStatus = { ...(capture.moduleStatus ?? {}), changeRecords: personnelChanges.coverage };
         }
-        const basic = await collectRiskbirdBasicPagedModules(document);
+        const captureOptions = {
+          reloadOnSkeleton: true,
+          readyTimeoutMs: 18000,
+        };
+        const basic = await collectRiskbirdBasicPagedModules(document, 300, captureOptions);
         applyCaptureFields(capture, basic.fields);
-        const supplement = await collectRiskbirdBusinessInfo(document);
+        const supplement = await collectRiskbirdBusinessInfo(document, 300, captureOptions);
         applyCaptureFields(capture, supplement.fields);
         if (basic.fields.moduleStatus) {
           capture.moduleStatus = { ...(capture.moduleStatus ?? {}), ...basic.fields.moduleStatus };

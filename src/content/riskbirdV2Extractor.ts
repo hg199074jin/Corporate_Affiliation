@@ -52,6 +52,9 @@ export interface RiskbirdMenuCount {
 
 export interface RiskbirdPagedCollectOptions {
   maxPages?: number;
+  readyTimeoutMs?: number;
+  reloadOnSkeleton?: boolean;
+  naturalWaitMs?: number;
 }
 
 const DEFAULT_MAX_PAGES = 50;
@@ -206,6 +209,8 @@ export async function collectRiskbirdBusinessInfo(
   }
   const menuCounts = readRiskbirdMenuCounts(document);
   const maxPages = resolveMaxPages(options);
+  const readyTimeoutMs =
+    waitMs > 0 ? options.readyTimeoutMs ?? Math.max(2000, waitMs * 8) : 0;
   const results: Partial<Record<RiskbirdPagedModuleKey, { items: unknown[]; status: ModuleCaptureStatus }>> = {};
 
   for (const key of BUSINESS_MODULE_KEYS) {
@@ -215,7 +220,7 @@ export async function collectRiskbirdBusinessInfo(
     if (!box && menu && (menu.expected === null || menu.expected > 0)) {
       box = await waitForElement(
         () => findModuleContainer(document, key),
-        waitMs > 0 ? Math.max(2000, waitMs * 8) : 0,
+        readyTimeoutMs,
       );
     }
     if (!box) {
@@ -226,7 +231,16 @@ export async function collectRiskbirdBusinessInfo(
       }
       continue;
     }
-    const collected = await collectPagedModule(document, box, key, menu, label, waitMs, maxPages);
+    const collected = await collectPagedModule(
+      document,
+      box,
+      key,
+      menu,
+      label,
+      waitMs,
+      maxPages,
+      options,
+    );
     results[key] = collected;
     if (shouldWarnForCoverage(collected.status, key)) {
       warnings.push(describeCoverageGap(label, collected.status));
@@ -276,6 +290,8 @@ export async function collectRiskbirdBasicPagedModules(
   const originalScrollY = view?.scrollY ?? 0;
   const menuCounts = readRiskbirdMenuCounts(document);
   const maxPages = resolveMaxPages(options);
+  const readyTimeoutMs =
+    waitMs > 0 ? options.readyTimeoutMs ?? Math.max(2000, waitMs * 8) : 0;
   const results: Partial<Record<RiskbirdPagedModuleKey, { items: unknown[]; status: ModuleCaptureStatus }>> = {};
   const pageRendered = Boolean(document.querySelector("table.xs-descriptions-box")) || menuCounts.size > 0;
 
@@ -286,7 +302,7 @@ export async function collectRiskbirdBasicPagedModules(
     if (!box && menu && (menu.expected === null || menu.expected > 0)) {
       box = await waitForElement(
         () => findModuleContainer(document, key),
-        waitMs > 0 ? Math.max(2000, waitMs * 8) : 0,
+        readyTimeoutMs,
       );
     }
     if (!box) {
@@ -297,7 +313,16 @@ export async function collectRiskbirdBasicPagedModules(
       }
       continue;
     }
-    const collected = await collectPagedModule(document, box, key, menu, label, waitMs, maxPages);
+    const collected = await collectPagedModule(
+      document,
+      box,
+      key,
+      menu,
+      label,
+      waitMs,
+      maxPages,
+      options,
+    );
     results[key] = collected;
     if (key !== "executives" && shouldWarnForCoverage(collected.status, key)) {
       warnings.push(describeCoverageGap(label, collected.status));
@@ -370,7 +395,7 @@ export async function collectRiskbirdBasicPagedModules(
     }
   }
   if (waitMs > 0) {
-    view?.scrollTo(originalScrollX, originalScrollY);
+  view?.scrollTo(originalScrollX, originalScrollY);
   }
 
   return {
@@ -816,6 +841,17 @@ function moduleHasSkeleton(container: Element): boolean {
   return container.querySelector("table .xs-skeleton") !== null;
 }
 
+function findModuleReloadButton(container: Element): HTMLButtonElement | null {
+  return (
+    Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) =>
+        cleanText(button.textContent) === "重新加载" &&
+        !button.disabled &&
+        button.getAttribute("aria-disabled") !== "true",
+    ) ?? null
+  );
+}
+
 function moduleRestricted(container: Element): boolean {
   return RESTRICTED_PATTERN.test(cleanText(container.textContent));
 }
@@ -1081,6 +1117,7 @@ async function collectPagedModule(
   label: string,
   waitMs: number,
   maxPages: number,
+  options: RiskbirdPagedCollectOptions = {},
 ): Promise<{ items: unknown[]; status: ModuleCaptureStatus }> {
   const expected = menu?.expected ?? null;
   const rawUnknown = Boolean(menu?.rawCount && menu.rawCount.endsWith("+"));
@@ -1122,8 +1159,31 @@ async function collectPagedModule(
     };
   }
 
+  const readyBudget =
+    waitMs > 0 ? options.readyTimeoutMs ?? Math.max(2000, waitMs * 8) : 0;
   const waitBudget = waitMs > 0 ? Math.max(2000, waitMs * 8) : 0;
-  const ready = await waitForModuleReady(document, container, key, expected, waitBudget);
+  let reloadClicked = false;
+  let ready: "ready" | "empty" | "timeout" | "restricted" = "timeout";
+  if (waitMs > 0 && options.reloadOnSkeleton) {
+    const naturalWait = Math.min(readyBudget, options.naturalWaitMs ?? 4000);
+    ready = await waitForModuleReady(document, container, key, expected, naturalWait);
+    if (ready === "timeout" && readyBudget > naturalWait && moduleHasSkeleton(container)) {
+      const reloadButton = findModuleReloadButton(container);
+      if (reloadButton) {
+        reloadButton.click();
+        reloadClicked = true;
+      }
+      ready = await waitForModuleReady(
+        document,
+        container,
+        key,
+        expected,
+        readyBudget - naturalWait,
+      );
+    }
+  } else {
+    ready = await waitForModuleReady(document, container, key, expected, readyBudget);
+  }
   if (ready === "restricted") {
     return {
       items: [],
@@ -1164,7 +1224,9 @@ async function collectPagedModule(
         visitedPages: 0,
         timeRange: null,
         retryable: true,
-        note: `${label}模块仍为骨架屏或未加载完成${rawUnknown ? "（页面显示999+）" : ""}`,
+        note: `${label}模块仍为骨架屏或未加载完成${rawUnknown ? "（页面显示999+）" : ""}${
+          reloadClicked ? "；已点击页面提供的重新加载仍超时" : ""
+        }`,
       },
     };
   }

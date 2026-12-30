@@ -1,25 +1,7 @@
 import { getCompanyDisplayName } from "./format";
 import { RISK_LABELS } from "./labels";
+import { maxRiskLevel, scoreEvidenceFacts } from "./scoring";
 import type { CompanyCapture, ComparisonResult, EvidenceItem, RiskLevel } from "./types";
-
-const PERSON_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
-  "legalRepresentative",
-  "samePersonName",
-  "historicalOverlap",
-  "commonController",
-  "commonBeneficialOwner",
-  "commonControl",
-]);
-const CONTACT_OR_ADDRESS_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
-  "exactPhone",
-  "phoneTail",
-  "exactEmail",
-  "emailDomain",
-  "addressSimilarity",
-  "addressExact",
-  "addressHierarchy",
-  "historicalAddress",
-]);
 
 const PAIR_SPECIFIC_KINDS: ReadonlySet<EvidenceItem["kind"]> = new Set([
   "historicalOverlap",
@@ -81,17 +63,24 @@ export function buildCopyConclusionText(result: ComparisonResult): string {
 }
 
 export function buildComparisonConclusion(companies: CompanyCapture[], evidence: EvidenceItem[]): BuiltConclusion {
-  const strongHits = evidence.filter((item) => item.strength === "strong");
-  const suspiciousHits = evidence.filter((item) => item.strength === "suspicious");
-  const statusAttentionHits = evidence.filter((item) => item.strength === "statusAttention");
-  const hasPersonStrongHit = strongHits.some((item) => PERSON_KINDS.has(item.kind));
-  const hasContactOrAddressHit = evidence.some((item) => CONTACT_OR_ADDRESS_KINDS.has(item.kind));
-  const riskLevel = decideRiskLevel(
-    strongHits.length,
-    suspiciousHits.length,
-    statusAttentionHits.length,
-    hasPersonStrongHit && hasContactOrAddressHit,
-  );
+  const activeEvidence = evidence.filter((item) => item.reviewStatus !== "excluded");
+  const statusAttentionHits = activeEvidence.filter((item) => item.strength === "statusAttention");
+  const pairGroups = new Map<string, EvidenceItem[]>();
+  for (const item of activeEvidence) {
+    if (item.strength === "statusAttention") {
+      continue;
+    }
+    const ids = Array.from(new Set(item.companyIds)).sort();
+    if (ids.length < 2) {
+      continue;
+    }
+    const key = ids.join("|");
+    pairGroups.set(key, [...(pairGroups.get(key) ?? []), item]);
+  }
+  const pairScores = Array.from(pairGroups.values()).map(scoreEvidenceFacts);
+  const riskLevel = maxRiskLevel(pairScores.map((score) => score.riskLevel));
+  const strongCount = pairScores.reduce((total, score) => total + score.strongFacts.length, 0);
+  const suspiciousCount = pairScores.reduce((total, score) => total + score.suspiciousFacts.length, 0);
   const scope = companies.map(getCompanyDisplayName).join("、") || "当前企业";
   const warnings = companies.flatMap((company) => company.warnings);
 
@@ -113,12 +102,12 @@ export function buildComparisonConclusion(companies: CompanyCapture[], evidence:
     };
   }
 
-  const matchedFacts = buildEvidenceFactSentences(evidence, companies).slice(0, 5).join("；");
+  const matchedFacts = buildEvidenceFactSentences(activeEvidence, companies).slice(0, 5).join("；");
   const riskLabel = RISK_LABELS[riskLevel];
 
   return {
     riskLevel,
-    summary: `${riskLabel}，发现${strongHits.length}项强关联、${suspiciousHits.length}项疑似关联、${statusAttentionHits.length}项高关注状态。`,
+    summary: `${riskLabel}，发现${strongCount}项强关联、${suspiciousCount}项疑似关联、${statusAttentionHits.length}项高关注状态。`,
     conclusion: `本次比对范围为${scope}。${riskLabel}：${matchedFacts}。建议进一步核查相关企业的实际控制人、联系方式、办公地址、资金往来和交易真实性。`,
     warnings,
   };
@@ -185,25 +174,4 @@ function formatEvidenceFact(fact: EvidenceFact, companies: CompanyCapture[]): st
     default:
       return `${fact.fieldLabel}：${fact.description}`;
   }
-}
-
-function decideRiskLevel(
-  strongCount: number,
-  suspiciousCount: number,
-  statusAttentionCount: number,
-  personWithFieldHit = false,
-): RiskLevel {
-  if (strongCount >= 2 || (strongCount >= 1 && statusAttentionCount >= 1) || personWithFieldHit) {
-    return "high";
-  }
-
-  if (strongCount === 1 || suspiciousCount >= 2) {
-    return "medium";
-  }
-
-  if (suspiciousCount === 1) {
-    return "low";
-  }
-
-  return "none";
 }

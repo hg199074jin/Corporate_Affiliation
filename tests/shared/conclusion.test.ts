@@ -1,5 +1,6 @@
 import { buildComparisonConclusion, buildCopyConclusionText } from "../../src/shared/conclusion";
 import { compareCompanies } from "../../src/shared/comparator";
+import { buildPairAssessments } from "../../src/shared/v2Rules";
 import type { CompanyCapture, EvidenceItem, EvidenceKind, EvidenceStrength, RiskLevel } from "../../src/shared/types";
 import { activeCompanyWithTwoPhones, cancelledCompanyWithCancellationDate, unrelatedCompany } from "../fixtures/companyData";
 import { companyAWithHistoricalCfo, companyBWithCurrentSupervisor } from "../fixtures/historicalRoleData";
@@ -58,10 +59,99 @@ describe("buildComparisonConclusion", () => {
     ).toBe("high");
   });
 
-  it("marks one strong hit plus high-attention status as high risk", () => {
-    expect(
-      conclusion([evidence("exactPhone", "strong"), evidence("statusAttention", "statusAttention")]).riskLevel,
-    ).toBe("high");
+  it("does not let high-attention status upgrade a single strong hit", () => {
+    const items = [evidence("exactPhone", "strong"), evidence("statusAttention", "statusAttention")];
+    const result = conclusion(items);
+    expect(result.riskLevel).toBe("medium");
+    expect(result.summary).toContain("1项高关注状态");
+    const assessments = buildPairAssessments(
+      [capturedCompany({ id: "a" }), capturedCompany({ id: "b" })],
+      items,
+    );
+    expect(assessments[0].riskLevel).toBe("medium");
+    expect(assessments[0].highAttention).toBe(1);
+  });
+
+  it("keeps different company pairs independent instead of summing their strong facts", () => {
+    const companies = ["a", "b", "c", "d"].map((id) =>
+      capturedCompany({ id, companyName: `公司${id}`, shortName: `公司${id}` }),
+    );
+    const ab = {
+      ...evidence("exactPhone", "strong"),
+      id: "ab-phone",
+      matchedValue: "13800001111",
+      companyIds: ["a", "b"],
+      companyNames: ["公司a", "公司b"],
+    };
+    const cd = {
+      ...evidence("samePersonName", "strong"),
+      id: "cd-person",
+      matchedValue: "李四",
+      companyIds: ["c", "d"],
+      companyNames: ["公司c", "公司d"],
+    };
+
+    const result = conclusion([ab, cd], companies);
+    expect(result.riskLevel).toBe("medium");
+    expect(result.summary).toContain("发现2项强关联");
+
+    const assessments = buildPairAssessments(companies, [ab, cd]);
+    const pairAB = assessments.find((pair) => pair.companyIds.join("|") === "a|b");
+    const pairCD = assessments.find((pair) => pair.companyIds.join("|") === "c|d");
+    expect(pairAB?.riskLevel).toBe("medium");
+    expect(pairCD?.riskLevel).toBe("medium");
+  });
+
+  it("counts the same person across multiple roles as one strong fact", () => {
+    const items = [
+      { ...evidence("legalRepresentative", "strong"), id: "legal-person", matchedValue: "张三" },
+      { ...evidence("samePersonName", "strong"), id: "same-person", matchedValue: "张三" },
+    ];
+    const result = conclusion(items);
+    expect(result.riskLevel).toBe("medium");
+    expect(result.summary).toContain("发现1项强关联");
+
+    const assessments = buildPairAssessments(
+      [capturedCompany({ id: "a" }), capturedCompany({ id: "b" })],
+      items,
+    );
+    expect(assessments[0].strongHits).toBe(1);
+    expect(assessments[0].riskLevel).toBe("medium");
+  });
+
+  it("counts the same phone from multiple sources as one strong fact", () => {
+    const items = [
+      { ...evidence("exactPhone", "strong"), id: "phone-source-1", matchedValue: "13800001111" },
+      { ...evidence("exactPhone", "strong"), id: "phone-source-2", matchedValue: "138-0000-1111" },
+    ];
+    const result = conclusion(items);
+    expect(result.riskLevel).toBe("medium");
+    expect(result.summary).toContain("发现1项强关联");
+
+    const assessments = buildPairAssessments(
+      [capturedCompany({ id: "a" }), capturedCompany({ id: "b" })],
+      items,
+    );
+    expect(assessments[0].strongHits).toBe(1);
+    expect(assessments[0].riskLevel).toBe("medium");
+  });
+
+  it("does not let derived auxiliary evidence determine association risk on its own", () => {
+    const items = [
+      { ...evidence("commonBusinessScope", "suspicious"), id: "aux-scope", matchedValue: "供应链管理" },
+      { ...evidence("commonPersonnelTeam", "suspicious"), id: "aux-team", matchedValue: "张三、李四" },
+    ];
+    const result = conclusion(items);
+    expect(result.riskLevel).toBe("none");
+    expect(result.summary).toBe("未发现明显关联");
+
+    const assessments = buildPairAssessments(
+      [capturedCompany({ id: "a" }), capturedCompany({ id: "b" })],
+      items,
+    );
+    expect(assessments[0].strongHits).toBe(0);
+    expect(assessments[0].suspiciousHits).toBe(0);
+    expect(assessments[0].riskLevel).toBe("none");
   });
 
   it("marks a personnel strong hit combined with an address hit as high risk", () => {

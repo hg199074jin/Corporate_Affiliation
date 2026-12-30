@@ -12,7 +12,7 @@
 | P01 | 法定代表人/负责人姓名完全一致强命中 | comparator legalRepresentative；comparator.test | ✅ |
 | P02 | 任意当前职务同名强命中（含法人/董事/监事/经理/财务/联络员/股东/实控/分支负责人等） | comparePeople：legal/executives/shareholders(剔除法人机构)/实控人/受益所有人/受益股东/分支负责人/合伙人 | 🟡 核心已测，分支/合伙人未单测 |
 | P03 | 同一人多职务全部保留、N 家企业 | collectPeople 保留全部职务；historical 区间多角色合并；samePersonName 去重匹配逻辑 | ✅ |
-| P04 | 共同人员比例/核心团队 | v2Rules.analyzeCommonPersonnelTeam：仅在两企业法定代表人与高管名单完整已采集时统计共同姓名数及占较小团队比例（≥2人或占比≥50%时输出 suspicious 辅助证据 commonPersonnelTeam，ruleId=P04）；v2Rules.test 覆盖完整/缺失名单 | ✅ |
+| P04 | 共同人员比例/核心团队 | v2Rules.analyzeCommonPersonnelTeam：仅在两企业法定代表人与高管名单完整已采集时统计共同姓名数及占较小团队比例（≥2人或占比≥50%时输出 suspicious 辅助证据 commonPersonnelTeam，ruleId=P04）；该辅助线索不参与风险加权；v2Rules.test 覆盖完整/缺失名单 | ✅ |
 | P05 | 同名精确命中不要求身份 ID；同姓/拼音不命中 | legal/samePersonName 精确匹配；identityStatus=name_exact；测试覆盖 | ✅ |
 | P06 | 亲属/关系仅凭可见证据 | 未实现公开证据关系抽取 | ❌ |
 | C01 | 当前公开电话完全一致 | exactPhone strong；comparator.test | ✅ |
@@ -26,7 +26,7 @@
 | A03 | 同楼栋/同层/相邻门牌/同园区分层弱匹配 | address.ts hierarchy/weak 比较；comparator addressSimilarity | 🟡 层级比较已测，园区级未全覆盖 |
 | A04 | 历史地址与当前/历史地址匹配并按时间展示 | extractor.addressRecords 由 current + 住所变更生成；v2Rules.analyzeHistoricalAddresses；extractor 单测 | ✅ |
 | A05 | 集中注册/产业园/托管地址降噪 | address.isCentralizedAddress 关键字识别；addressExact 降为 suspicious；测试 | 🟡 关键字清单可扩 |
-| R01 | 企业状态风险与关联组合分列、按日期提示 | statusAttention 独立字段/证据；单有注销/异常等状态时关联风险仍为 none，但摘要/结论文本列示高关注事项与日期；有强命中+高关注仍可达高风险；pairAssessments 单独统计 highAttention；结论测试 | ✅ |
+| R01 | 企业状态风险与关联组合分列、按日期提示 | statusAttention 独立字段/证据；总体风险按企业对独立评分后取最高等级，同一姓名多角色/同联系方式多来源去重，派生辅助线索不计分；状态高关注只作独立提示，永不参与关联风险升级；摘要/结论/Excel/人工排除重算统一口径，含反例测试 | ✅ |
 | R02 | 同名不同信用代码不得合并；简称不作主键 | session 按 id/sourceUrl/同 USCC 去重；同名不同 USCC 且不同来源保持两条；测试覆盖 | ✅ |
 
 ## G2（17 项）

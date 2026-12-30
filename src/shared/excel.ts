@@ -78,7 +78,9 @@ export function buildComparisonWorkbook(result: ComparisonResult): XLSX.WorkBook
 }
 
 function buildConclusionRows(result: ComparisonResult): Array<Record<string, string | number>> {
-  const statusAttentionHits = result.evidence.filter((item) => item.strength === "statusAttention");
+  const statusAttentionHits = result.evidence.filter(
+    (item) => item.strength === "statusAttention" && item.reviewStatus !== "excluded",
+  );
   return [
     {
       已采集企业数量: result.companies.length,

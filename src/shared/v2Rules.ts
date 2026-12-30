@@ -1,4 +1,5 @@
 import { compareAddresses, coreDetail, parseAddress } from "./address";
+import { scoreEvidenceFacts } from "./scoring";
 import type {
   CompanyCapture,
   EvidenceItem,
@@ -26,25 +27,6 @@ export interface RuleEvidenceDraft {
   asOfPurchaseStatus?: "valid" | "possible" | "sequential" | "current_only" | "unknown";
   originalText?: string;
 }
-
-const CONTACT_OR_ADDRESS_KINDS: ReadonlySet<EvidenceKind> = new Set([
-  "exactPhone",
-  "phoneTail",
-  "exactEmail",
-  "emailDomain",
-  "addressSimilarity",
-  "addressExact",
-  "addressHierarchy",
-  "historicalAddress",
-]);
-const PERSON_STRONG_KINDS: ReadonlySet<EvidenceKind> = new Set([
-  "legalRepresentative",
-  "samePersonName",
-  "historicalOverlap",
-  "commonController",
-  "commonBeneficialOwner",
-  "commonControl",
-]);
 
 export function analyzeCurrentAddressDraft(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft | null {
   const left = parseAddress(first.address);
@@ -469,31 +451,19 @@ export function buildPairAssessments(companies: CompanyCapture[], evidence: Evid
       const first = companies[i];
       const second = companies[j];
       const pairEvidence = evidence.filter((item) => item.reviewStatus !== "excluded").filter((item) => {
-        if (item.companyIds.length === 2) {
+        if (item.companyIds.length >= 2) {
           return item.companyIds.includes(first.id) && item.companyIds.includes(second.id);
         }
         return item.companyIds.includes(first.id) || item.companyIds.includes(second.id);
       });
-      const strongHits = pairEvidence.filter((item) => item.strength === "strong");
-      const suspiciousHits = pairEvidence.filter((item) => item.strength === "suspicious");
-      const attentionHits = pairEvidence.filter((item) => item.strength === "statusAttention");
-      const hasPersonStrong = strongHits.some((item) => PERSON_STRONG_KINDS.has(item.kind));
-      const hasContactOrAddress = pairEvidence.some((item) => CONTACT_OR_ADDRESS_KINDS.has(item.kind));
-      let riskLevel: RiskLevel = "none";
-      if (strongHits.length >= 2 || (strongHits.length >= 1 && attentionHits.length >= 1) || (hasPersonStrong && hasContactOrAddress)) {
-        riskLevel = "high";
-      } else if (strongHits.length === 1 || suspiciousHits.length >= 2) {
-        riskLevel = "medium";
-      } else if (suspiciousHits.length === 1) {
-        riskLevel = "low";
-      }
+      const scored = scoreEvidenceFacts(pairEvidence);
       assessments.push({
         companyIds: [first.id, second.id],
         companyNames: [first.companyName, second.companyName],
-        riskLevel,
-        strongHits: strongHits.length,
-        suspiciousHits: suspiciousHits.length,
-        highAttention: attentionHits.length,
+        riskLevel: scored.riskLevel,
+        strongHits: scored.strongFacts.length,
+        suspiciousHits: scored.suspiciousFacts.length,
+        highAttention: scored.highAttentionCount,
         evidenceIds: pairEvidence.map((item) => item.id),
       });
     }

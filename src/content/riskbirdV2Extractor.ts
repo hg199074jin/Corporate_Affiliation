@@ -20,6 +20,7 @@ import type {
   ShareholderEntityType,
 } from "../shared/types";
 import { CORE_COVERAGE_MODULES } from "../shared/coverage";
+import { classifyAddressCandidate } from "../shared/address";
 
 interface TableData {
   headers: string[];
@@ -2058,11 +2059,24 @@ function buildAddressRecords(
     if (!/住所|地址|经营场所/.test(change.item)) {
       continue;
     }
+    const appendHistorical = (rawAddress: string, side: "变更前" | "变更后"): void => {
+      const candidateStatus = classifyAddressCandidate(rawAddress);
+      if (candidateStatus === "non_address") {
+        return;
+      }
+      records.push({
+        address: rawAddress,
+        kind: "historical",
+        date: change.date,
+        sourceSection: `变更信息-${change.item}-${side}`,
+        verificationStatus: candidateStatus === "address" ? "verified" : "uncertain",
+      });
+    };
     if (change.before) {
-      records.push({ address: change.before, kind: "historical", date: change.date, sourceSection: `变更信息-${change.item}-变更前` });
+      appendHistorical(change.before, "变更前");
     }
     if (change.after) {
-      records.push({ address: change.after, kind: "historical", date: change.date, sourceSection: `变更信息-${change.item}-变更后` });
+      appendHistorical(change.after, "变更后");
     }
   }
   return dedupeBy(records, (item) => `${item.address}|${item.kind}|${item.date ?? ""}`);

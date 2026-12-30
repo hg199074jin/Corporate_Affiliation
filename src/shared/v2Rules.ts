@@ -1,8 +1,9 @@
-import { compareAddresses, coreDetail, parseAddress } from "./address";
+import { classifyAddressCandidate, compareAddresses, coreDetail, parseAddress } from "./address";
 import { evidenceAppliesToPair, scoreEvidenceFacts } from "./scoring";
 import type {
   CompanyCapture,
   AdministrativeLicense,
+  AddressRecord,
   BiddingRecord,
   QualificationCertificate,
   RecruitmentRecord,
@@ -67,20 +68,28 @@ export function analyzeCurrentAddressDraft(first: CompanyCapture, second: Compan
 
 export function analyzeHistoricalAddresses(first: CompanyCapture, second: CompanyCapture): RuleEvidenceDraft[] {
   const drafts: RuleEvidenceDraft[] = [];
-  const leftRecords =
+  const leftRecords: AddressRecord[] =
     first.addressRecords && first.addressRecords.length > 0
       ? first.addressRecords
       : first.address
         ? [{ address: first.address, kind: "registered" as const, date: null, sourceSection: "工商信息-注册地址" }]
         : [];
-  const rightRecords =
+  const rightRecords: AddressRecord[] =
     second.addressRecords && second.addressRecords.length > 0
       ? second.addressRecords
       : second.address
         ? [{ address: second.address, kind: "registered" as const, date: null, sourceSection: "工商信息-注册地址" }]
         : [];
-  for (const left of leftRecords) {
-    for (const right of rightRecords) {
+  const trustedRecords = (records: AddressRecord[]): AddressRecord[] =>
+    records.filter((record) =>
+      record.verificationStatus
+        ? record.verificationStatus === "verified"
+        : classifyAddressCandidate(record.address) === "address",
+    );
+  const leftUsable = trustedRecords(leftRecords);
+  const rightUsable = trustedRecords(rightRecords);
+  for (const left of leftUsable) {
+    for (const right of rightUsable) {
       if (left.kind === "registered" && right.kind === "registered") {
         continue;
       }
@@ -222,23 +231,44 @@ export function analyzeEquityAndControl(first: CompanyCapture, second: CompanyCa
     if (!secondEntry) {
       continue;
     }
-    const hasExplicitController = firstEntry.hasController || secondEntry.hasController;
-    drafts.push({
-      kind: hasExplicitController ? "commonController" : "commonBeneficialOwner",
-      strength: hasExplicitController ? "strong" : "suspicious",
-      riskLevel: hasExplicitController ? "high" : "low",
-      fieldLabel: hasExplicitController ? "共同实际控制人/受益所有人" : "共同受益所有人",
-      matchedValue: firstEntry.name,
-      originalValues: [firstEntry.roles.join("、"), secondEntry.roles.join("、")],
-      normalizedValues: [name],
-      description: `两家企业存在相同的${hasExplicitController ? "实际控制人/受益所有人" : "受益所有人"}：${firstEntry.name}（${firstEntry.roles.join("、")} / ${secondEntry.roles.join("、")}），以页面披露为准，不等同于违法认定`,
-      ruleId: hasExplicitController ? "E06" : "E07",
-      riskPriority: hasExplicitController ? "H" : "M",
-      evidenceConfidence: "high",
-      relationType: hasExplicitController ? "common_actual_controller" : "common_beneficial_owner",
-      asOfPurchaseStatus: "current_only",
-      originalText: `${firstEntry.roles.join("、")} / ${secondEntry.roles.join("、")}`,
-    });
+    const bothControllers = firstEntry.hasController && secondEntry.hasController;
+    const bothBeneficialOwners = firstEntry.hasBeneficialOwner && secondEntry.hasBeneficialOwner;
+    if (bothControllers) {
+      drafts.push({
+        kind: "commonController",
+        strength: "strong",
+        riskLevel: "high",
+        fieldLabel: "共同实际控制人",
+        matchedValue: firstEntry.name,
+        originalValues: [firstEntry.roles.join("、"), secondEntry.roles.join("、")],
+        normalizedValues: [name],
+        description: `两家企业均明确披露相同实际控制人：${firstEntry.name}（${firstEntry.roles.join("、")} / ${secondEntry.roles.join("、")}）；仅以双方页面披露的实际控制人字段为依据，不等同于违法认定`,
+        ruleId: "E06",
+        riskPriority: "H",
+        evidenceConfidence: "high",
+        relationType: "common_actual_controller",
+        asOfPurchaseStatus: "current_only",
+        originalText: `${firstEntry.roles.join("、")} / ${secondEntry.roles.join("、")}`,
+      });
+    }
+    if (bothBeneficialOwners) {
+      drafts.push({
+        kind: "commonBeneficialOwner",
+        strength: "suspicious",
+        riskLevel: "low",
+        fieldLabel: "共同受益所有人",
+        matchedValue: firstEntry.name,
+        originalValues: [firstEntry.roles.join("、"), secondEntry.roles.join("、")],
+        normalizedValues: [name],
+        description: `两家企业均披露相同受益所有人：${firstEntry.name}（${firstEntry.roles.join("、")} / ${secondEntry.roles.join("、")}）；受益所有人不等同于实际控制人，需结合角色与页面披露进一步核实`,
+        ruleId: "E07",
+        riskPriority: "M",
+        evidenceConfidence: "high",
+        relationType: "common_beneficial_owner",
+        asOfPurchaseStatus: "current_only",
+        originalText: `${firstEntry.roles.join("、")} / ${secondEntry.roles.join("、")}`,
+      });
+    }
   }
 
   for (const branch of first.branches ?? []) {
@@ -1029,14 +1059,24 @@ function equityFactKeyFromPath(path: string): string | null {
   return from && to ? `equity:${from}->${to}` : null;
 }
 
-function controllerMap(company: CompanyCapture): Map<string, { name: string; roles: string[]; hasController: boolean }> {
-  const map = new Map<string, { name: string; roles: string[]; hasController: boolean }>();
+function controllerMap(
+  company: CompanyCapture,
+): Map<string, { name: string; roles: string[]; hasController: boolean; hasBeneficialOwner: boolean }> {
+  const map = new Map<
+    string,
+    { name: string; roles: string[]; hasController: boolean; hasBeneficialOwner: boolean }
+  >();
   for (const controller of company.actualControllers ?? []) {
     const key = compactName(controller.name);
     if (!key) {
       continue;
     }
-    const existing = map.get(key) ?? { name: controller.name, roles: [], hasController: false };
+    const existing = map.get(key) ?? {
+      name: controller.name,
+      roles: [],
+      hasController: false,
+      hasBeneficialOwner: false,
+    };
     existing.roles.push(controller.sourceSection || "实际控制人");
     existing.hasController = true;
     map.set(key, existing);
@@ -1046,8 +1086,14 @@ function controllerMap(company: CompanyCapture): Map<string, { name: string; rol
     if (!key) {
       continue;
     }
-    const existing = map.get(key) ?? { name: owner.name, roles: [], hasController: false };
+    const existing = map.get(key) ?? {
+      name: owner.name,
+      roles: [],
+      hasController: false,
+      hasBeneficialOwner: false,
+    };
     existing.roles.push(`受益所有人${owner.benefitRatio !== null ? `（${owner.benefitRatio}%）` : ""}`);
+    existing.hasBeneficialOwner = true;
     map.set(key, existing);
   }
   return map;

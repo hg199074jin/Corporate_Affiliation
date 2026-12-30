@@ -158,4 +158,56 @@ describe("detail page", () => {
     expect(document.querySelectorAll(".raw-fields")).toHaveLength(3);
     expect(document.querySelectorAll(".warning-details")).toHaveLength(1);
   });
+
+  it("expands folded details for print and shows neutral status-attention and missing-purchase-date wording", async () => {
+    const companyWithCoverageGap = {
+      ...cancelledCompanyWithCancellationDate,
+      moduleStatus: {
+        biddingRecords: {
+          state: "partial" as const,
+          expected: 34,
+          collected: 20,
+          pages: 4,
+          visitedPages: 4,
+          retryable: true,
+        },
+      },
+      warnings: ["招投标采集不完整：已采20/34条；未取得部分不等于0条，不能据此排除关联"],
+    };
+    const result = compareCompanies(
+      [activeCompanyWithTwoPhones, activeCompanyWithMatchingPhone, companyWithCoverageGap],
+      5500,
+    );
+    const record = makeHistoryRecord(result, 5600);
+    const sendMessage = vi.fn().mockResolvedValue({
+      type: "history.get.result",
+      ok: true,
+      data: { record },
+    });
+    Object.assign(chrome, { runtime: { sendMessage } });
+
+    await import("../../src/detail/detail");
+    await vi.waitFor(() => expect(document.getElementById("detail-status")?.textContent).toBe("明细页已加载"));
+
+    const allDetails = Array.from(document.querySelectorAll<HTMLDetailsElement>("details"));
+    expect(allDetails.length).toBeGreaterThan(0);
+    const initialOpen = allDetails.map((item) => item.open);
+    expect(allDetails.some((item) => item.classList.contains("coverage-status") && !item.open)).toBe(true);
+    expect(allDetails.some((item) => item.classList.contains("warning-details") && !item.open)).toBe(true);
+    expect(document.body.textContent).not.toContain("点击展开");
+
+    window.dispatchEvent(new Event("beforeprint"));
+    expect(allDetails.every((item) => item.open)).toBe(true);
+    window.dispatchEvent(new Event("afterprint"));
+    expect(allDetails.map((item) => item.open)).toEqual(initialOpen);
+
+    const statusCard = Array.from(document.querySelectorAll(".evidence-card")).find((card) =>
+      card.textContent?.includes("企业状态"),
+    );
+    expect(statusCard?.textContent).toContain("高度关注（独立提示，不参与关联评分）");
+    expect(statusCard?.textContent).not.toContain("高风险");
+    expect(Array.from(document.querySelectorAll(".evidence-card")).some((card) =>
+      card.textContent?.includes("采购日期未填写（待核实）"),
+    )).toBe(true);
+  });
 });

@@ -160,6 +160,7 @@ export interface AddressRecord {
   kind: "registered" | "business" | "communication" | "historical";
   date: string | null;
   sourceSection: string;
+  verificationStatus?: "verified" | "uncertain";
 }
 
 export interface PartnerInfo {

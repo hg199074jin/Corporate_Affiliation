@@ -64,6 +64,29 @@ elements.backButton.addEventListener("click", closeDetailPage);
 elements.copyButton.addEventListener("click", copyConclusion);
 elements.exportButton.addEventListener("click", exportExcel);
 
+interface PrintStateWindow extends Window {
+  __corporateAffiliationPrintState?: Map<HTMLDetailsElement, boolean>;
+}
+const printWindow = window as PrintStateWindow;
+const printDetailsState = (printWindow.__corporateAffiliationPrintState ??= new Map());
+window.addEventListener("beforeprint", () => {
+  const allDetails = Array.from(document.querySelectorAll<HTMLDetailsElement>("details"));
+  if (printDetailsState.size === 0) {
+    for (const details of allDetails) {
+      printDetailsState.set(details, details.open);
+    }
+  }
+  for (const details of allDetails) {
+    details.open = true;
+  }
+});
+window.addEventListener("afterprint", () => {
+  for (const [details, wasOpen] of printDetailsState) {
+    details.open = wasOpen;
+  }
+  printDetailsState.clear();
+});
+
 void bootstrap();
 
 async function bootstrap(): Promise<void> {
@@ -268,7 +291,7 @@ function renderPairSummary(result: ComparisonResult): string {
       if (excludedCount > 0) extraParts.push(`已排除${excludedCount}`);
       const coverageText =
         gaps.length > 0
-          ? `${gaps.length}项缺口：${gaps.slice(0, 2).map((gap) => truncate(gap, 70)).join("；")}${gaps.length > 2 ? " 等" : ""}`
+          ? `${gaps.length}项采集缺口（详见下方企业卡采集覆盖明细）`
           : "关键模块已完整采集";
       const noteValues = Array.from(
         new Set(pairEvidence.map((item) => item.asOfPurchaseNote).filter((note): note is string => Boolean(note))),
@@ -381,12 +404,15 @@ function renderCoverageStatus(company: CompanyCapture): string {
       <summary>采集覆盖状态：关键缺口 ${gapCount} 项 / 共 ${entries.length} 个模块${gapCount === 0 ? "（关键模块完整）" : ""}</summary>
       <ul>${entries
         .map(
-          ([moduleName, status]) =>
-            `<li class="${isCoverageGap(status, moduleName) ? "chip-warning" : ""}">${escapeHtml(formatModuleCoverage(moduleName, status))}${
+          ([moduleName, status]) => {
+            const isGap = isCoverageGap(status, moduleName);
+            return `<li class="${isGap ? "chip-warning coverage-gap" : "coverage-ok"}">${escapeHtml(formatModuleCoverage(moduleName, status))}${
               status.note ? `（${escapeHtml(status.note)}）` : ""
-            }</li>`,
+            }</li>`;
+          },
         )
         .join("")}</ul>
+      <p class="meta">注：企业年报模块的“已采”仅表示年报链接覆盖，不代表已读取全部年度报告正文；主页已覆盖的电话/邮箱/地址/股东等不重复逐年采年报。</p>
     </details>
   `;
 }
@@ -443,14 +469,20 @@ function renderEvidenceTable(evidence: EvidenceItem[]): string {
           return `<li>${parts.join("；")}</li>`;
         })
         .join("");
+      const riskLabel =
+        item.strength === "statusAttention"
+          ? "高度关注（独立提示，不参与关联评分）"
+          : RISK_LABELS[item.riskLevel];
       const timingLabel = PURCHASE_STATUS_LABELS[item.asOfPurchaseStatus ?? "unknown"] ?? "待核实";
-      const timingText = `${timingLabel}${item.asOfPurchaseNote ? `（${item.asOfPurchaseNote}）` : ""}`;
+      const timingText = item.asOfPurchaseNote
+        ? `${timingLabel}（${item.asOfPurchaseNote}）`
+        : `采购日期未填写（待核实）；当前展示为${timingLabel}，历史留存或当期快照不等同采购日有效`;
       return `
         <article class="evidence-card ${status === "excluded" ? "row-excluded" : ""}">
           <div class="evidence-head">
             <strong>${escapeHtml(item.fieldLabel)}</strong>
             <span class="chip">${escapeHtml(STRENGTH_LABELS[item.strength])}</span>
-            <span class="chip">${escapeHtml(RISK_LABELS[item.riskLevel])}</span>
+            <span class="chip">${escapeHtml(riskLabel)}</span>
             <span class="review-cell"><span>${escapeHtml(statusLabel)}</span>${actions}</span>
           </div>
           <p class="evidence-line"><strong>涉及企业：</strong>${escapeHtml(item.companyNames.join("、"))}</p>
@@ -536,7 +568,7 @@ function renderWarnings(result: ComparisonResult): string {
   const otherChips = others.map((warning) => `<span class="chip chip-warning">${escapeHtml(warning)}</span>`).join("");
   const coverageDetails =
     coverage.length > 0
-      ? `<details class="warning-details"><summary class="chip chip-warning">采集缺口/加载提示 ${coverage.length} 项（点击展开）</summary><ul>${coverage
+      ? `<details class="warning-details"><summary class="chip chip-warning">采集缺口/加载提示 ${coverage.length} 项</summary><ul>${coverage
           .map((warning) => `<li>${escapeHtml(warning)}</li>`)
           .join("")}</ul></details>`
       : "";

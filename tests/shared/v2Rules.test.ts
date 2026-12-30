@@ -483,4 +483,137 @@ describe("v2 equity, control and public event rules", () => {
     );
     expect(platform.evidence.some((item) => item.kind === "commonWebsite")).toBe(false);
   });
+
+  it("requires actual-controller evidence on both sides for E06 and keeps cross-role same-name as P02 only", () => {
+    const actual = {
+      name: "张三",
+      kind: "自然人",
+      benefitRatio: 60,
+      votingRatio: 60,
+      sourceSection: "实际控制人",
+    };
+    const beneficial = {
+      name: "张三",
+      benefitType: "直接或间接股东",
+      benefitRatio: 60,
+      roleType: "董事",
+      identification: "持股25%以上",
+      sourceSection: "受益所有人",
+    };
+    const controllerSide = company("companyA", {
+      companyName: "实控甲公司",
+      legalRepresentative: "法人甲",
+      phones: ["13800001001"],
+      email: "controller@example.cn",
+      emails: ["controller@example.cn"],
+      actualControllers: [actual],
+      beneficialOwners: [],
+    });
+    const beneficiarySide = company("companyB", {
+      companyName: "受益乙公司",
+      legalRepresentative: "法人乙",
+      phones: ["13800001002"],
+      email: "beneficiary@example.cn",
+      emails: ["beneficiary@example.cn"],
+      actualControllers: [],
+      beneficialOwners: [beneficial],
+      moduleStatus: {
+        actualControllers: { state: "timeout", expected: null, collected: 0, retryable: true },
+      },
+    });
+    const crossRole = compareCompanies([controllerSide, beneficiarySide], 9100);
+    expect(crossRole.evidence.some((item) => item.kind === "commonController")).toBe(false);
+    expect(crossRole.evidence.some((item) => item.kind === "commonBeneficialOwner")).toBe(false);
+    const sameName = crossRole.evidence.find(
+      (item) => item.kind === "samePersonName" && item.matchedValue === "张三",
+    );
+    expect(sameName?.strength).toBe("strong");
+    expect(sameName?.description).toContain("实际控制人");
+    expect(sameName?.description).toContain("受益所有人");
+
+    const bothControllers = compareCompanies(
+      [
+        controllerSide,
+        company("companyB", {
+          companyName: "实控乙公司",
+          legalRepresentative: "法人乙",
+          actualControllers: [actual],
+          beneficialOwners: [],
+        }),
+      ],
+      9101,
+    );
+    expect(bothControllers.evidence.find((item) => item.kind === "commonController")?.ruleId).toBe("E06");
+    expect(bothControllers.evidence.some((item) => item.kind === "commonBeneficialOwner")).toBe(false);
+
+    const bothBeneficial = compareCompanies(
+      [
+        company("companyA", {
+          companyName: "受益甲公司",
+          legalRepresentative: "法人甲",
+          actualControllers: [],
+          beneficialOwners: [beneficial],
+        }),
+        beneficiarySide,
+      ],
+      9102,
+    );
+    expect(bothBeneficial.evidence.find((item) => item.kind === "commonBeneficialOwner")?.ruleId).toBe("E07");
+    expect(bothBeneficial.evidence.some((item) => item.kind === "commonController")).toBe(false);
+
+    const bothRoles = compareCompanies(
+      [
+        company("companyA", {
+          companyName: "双角色甲公司",
+          legalRepresentative: "法人甲",
+          phones: ["13800001003"],
+          email: "both-a@both-a-domain.cn",
+          emails: ["both-a@both-a-domain.cn"],
+          actualControllers: [actual],
+          beneficialOwners: [beneficial],
+        }),
+        company("companyB", {
+          companyName: "双角色乙公司",
+          legalRepresentative: "法人乙",
+          phones: ["13800001004"],
+          email: "both-b@both-b-domain.cn",
+          emails: ["both-b@both-b-domain.cn"],
+          actualControllers: [actual],
+          beneficialOwners: [beneficial],
+        }),
+      ],
+      9103,
+    );
+    expect(bothRoles.evidence.some((item) => item.kind === "commonController")).toBe(true);
+    expect(bothRoles.evidence.some((item) => item.kind === "commonBeneficialOwner")).toBe(true);
+    expect(bothRoles.pairAssessments?.[0].strongHits).toBe(1);
+    expect(bothRoles.pairAssessments?.[0].suspiciousHits).toBe(0);
+  });
+
+  it("does not turn historical business-scope text into A04 while still matching a real historical address", () => {
+    const scopeText = "供应链管理；企业管理咨询；市场营销策划；道路普通货物运输";
+    const realAddress = "河南省郑州市金水区花园路88号";
+    const first = company("companyA", {
+      companyName: "历史地址甲公司",
+      address: "河南省甲市甲区甲路1号",
+      addressRecords: [
+        { address: scopeText, kind: "historical", date: "2024-01-01", sourceSection: "变更信息-公司住所变更-变更前" },
+        { address: realAddress, kind: "historical", date: "2020-01-01", sourceSection: "变更信息-公司住所变更-变更前" },
+      ],
+    });
+    const second = company("companyB", {
+      companyName: "历史地址乙公司",
+      address: "河南省乙市乙区乙路2号",
+      addressRecords: [
+        { address: scopeText, kind: "historical", date: "2024-01-01", sourceSection: "变更信息-公司住所变更-变更前" },
+        { address: realAddress, kind: "historical", date: "2020-01-01", sourceSection: "变更信息-公司住所变更-变更前" },
+      ],
+    });
+    const result = compareCompanies([first, second], 9110);
+    const historicalHits = result.evidence.filter((item) => item.kind === "historicalAddress");
+
+    expect(historicalHits.some((item) => item.description.includes("供应链管理"))).toBe(false);
+    expect(historicalHits.some((item) => item.description.includes("花园路88号"))).toBe(true);
+    expect(historicalHits.every((item) => item.ruleId === "A04")).toBe(true);
+  });
 });

@@ -20,6 +20,53 @@ export interface AddressMatch {
 
 const CENTRALIZED_ADDRESS_PATTERN =
   /集群注册|集中登记|集中注册|托管|孵化器|众创空间|虚拟地址|商务秘书|地址挂靠|创业园|产业园|工业园|写字楼托管/;
+const BUSINESS_SCOPE_MARKER_PATTERN = /经营范围|一般项目|许可项目|依法须经批准|凭营业执照/;
+const BUSINESS_SCOPE_TERM_PATTERN =
+  /供应链管理|企业管理咨询|市场营销策划|道路普通货物运输|货物进出口|技术开发|技术咨询|技术服务|软件开发|销售|批发|零售|制造|加工|租赁|维修|安装|设计|研发|餐饮服务|住宿服务|物业管理|房地产经纪|广告设计|会议及展览/g;
+const STRONG_ADDRESS_PATTERN =
+  /((省|自治区|市|区|县|旗|镇|乡|街道|村|社区|农场|开发区|工业园|产业园|园区).*(路|街|大道|巷|弄|号|院|栋|幢|楼|室|层|单元|组|队|屯|庄|园区|农场|广场|大厦))|([0-9A-Za-z０-９]+(号|栋|幢|楼|室|层|单元))|((路|街|大道|巷|弄).{0,8}[0-9０-９]+)/;
+const ADDRESS_HINT_PATTERN =
+  /(省|自治区|市|区|县|旗|镇|乡|街道|村|社区|路|街|大道|巷|弄|号|院|栋|幢|楼|室|层|单元|组|队|屯|庄|园区|农场|开发区|工业园|产业园|广场|大厦)/;
+
+export type AddressCandidateStatus = "address" | "uncertain" | "non_address";
+
+export function classifyAddressCandidate(value: string | null | undefined): AddressCandidateStatus {
+  const text = (value ?? "").normalize("NFKC").trim();
+  if (!text || !/[\u4e00-\u9fa5A-Za-z0-9]/.test(text)) {
+    return "non_address";
+  }
+  if (text.length > 140) {
+    return "uncertain";
+  }
+  const segments = text
+    .split(/[;；]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (segments.length >= 2 && text.length > 30) {
+    return "non_address";
+  }
+  const businessTerms = text.match(BUSINESS_SCOPE_TERM_PATTERN) ?? [];
+  if (
+    BUSINESS_SCOPE_MARKER_PATTERN.test(text) ||
+    businessTerms.length >= 2 ||
+    (segments.length >= 2 && businessTerms.length >= 1)
+  ) {
+    return "non_address";
+  }
+  if (STRONG_ADDRESS_PATTERN.test(text)) {
+    return "address";
+  }
+  if (/(农场|园区|开发区|工业园|产业园|社区)$/.test(text) && text.length <= 60) {
+    return "address";
+  }
+  if (/(省|市|县|区|旗|镇|乡|街道|村)$/.test(text) && text.length <= 60) {
+    return "address";
+  }
+  if (ADDRESS_HINT_PATTERN.test(text) && text.length <= 60) {
+    return "uncertain";
+  }
+  return "non_address";
+}
 
 export function parseAddress(value: string | null | undefined): AddressParts {
   const raw = (value ?? "").normalize("NFKC").trim();
@@ -67,6 +114,12 @@ export function parseAddress(value: string | null | undefined): AddressParts {
 }
 
 export function compareAddresses(left: AddressParts, right: AddressParts): AddressMatch {
+  if (
+    classifyAddressCandidate(left.raw) !== "address" ||
+    classifyAddressCandidate(right.raw) !== "address"
+  ) {
+    return { level: "none", reason: "地址文本未通过类型校验或待核实" };
+  }
   if (!left.normalized || !right.normalized) {
     return { level: "none", reason: "地址为空" };
   }

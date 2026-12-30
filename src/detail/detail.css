@@ -642,9 +642,22 @@ tr:last-child td {
     font-size: 8.5pt;
   }
 
-  .coverage-status ul,
-  .warning-details ul {
+  details.coverage-status > ul,
+  details.warning-details > ul,
+  details.source-details > ul {
+    display: block !important;
+  }
+
+  .coverage-status li.coverage-ok {
     display: none !important;
+  }
+
+  summary {
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
   }
 
   .raw-company-list {

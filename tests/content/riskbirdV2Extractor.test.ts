@@ -260,6 +260,52 @@ describe("riskbird V2 module extraction", () => {
     expect(noDetailLink?.detailUrl).toBeNull();
   });
 
+  it("keeps raw change text while excluding business-scope text from historical address records", () => {
+    const dom = new JSDOM(`<div></div>`, {
+      url: "https://www.riskbird.com/ent/test.html?entid=test",
+    });
+    const scopeText = "供应链管理；企业管理咨询；市场营销策划；道路普通货物运输";
+    const retainedChanges = [
+      {
+        date: "2024-06-01",
+        item: "公司住所变更",
+        before: scopeText,
+        after: "河南省郑州市金水区花园路88号",
+      },
+      {
+        date: "2020-06-01",
+        item: "公司住所变更",
+        before: "河南省洛阳市西工区旧路2号",
+        after: "河南省郑州市金水区某路1号",
+      },
+    ];
+    const fields = extractRiskbirdV2Fields(
+      dom.window.document,
+      "",
+      "河南省郑州市金水区某路1号",
+      retainedChanges,
+    );
+
+    expect(fields.addressRecords?.some((item) => item.address.includes("供应链管理"))).toBe(false);
+    expect(
+      fields.addressRecords?.some(
+        (item) =>
+          item.kind === "historical" &&
+          item.address.includes("花园路88号") &&
+          item.verificationStatus === "verified",
+      ),
+    ).toBe(true);
+    expect(
+      fields.addressRecords?.some(
+        (item) =>
+          item.kind === "historical" &&
+          item.address.includes("旧路2号") &&
+          item.verificationStatus === "verified",
+      ),
+    ).toBe(true);
+    expect(retainedChanges[0].before).toBe(scopeText);
+  });
+
   it("extracts recruitment postings and qualification certificates without confusing them with administrative licenses", () => {
     const dom = new JSDOM(
       `

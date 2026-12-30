@@ -24,7 +24,7 @@
 | A01 | 当前注册地址省市区/楼栋/房间精确一致 | addressExact + 集中注册降噪；address.test/v2Rules | ✅ |
 | A02 | 注册地址与经营/通讯地址跨字段/同一仓储门店 | 提取通信地址、经营场所/经营地址并纳入跨字段地址比对（historicalAddress，fieldLabel=跨字段地址，ruleId=A02）；v2Rules.test | ✅（注册-通信跨字段已测；同一仓储/门店文本特征待扩展） |
 | A03 | 同楼栋/同层/相邻门牌/同园区分层弱匹配 | address.ts hierarchy/weak 比较；comparator addressSimilarity | 🟡 层级比较已测，园区级未全覆盖 |
-| A04 | 历史地址与当前/历史地址匹配并按时间展示 | extractor.addressRecords 由 current + 住所变更生成；v2Rules.analyzeHistoricalAddresses；extractor 单测 | ✅ |
+| A04 | 历史地址与当前/历史地址匹配并按时间展示 | extractor.addressRecords 由 current + 住所变更生成；地址类型校验排除经营范围类非地址文本并支持待核标记，合法农村/无门牌/园区地址保留；v2Rules.analyzeHistoricalAddresses 与 compareAddresses 双重校验；原始变更文本保留；提取器/规则负例与真实历史地址正例 | ✅ |
 | A05 | 集中注册/产业园/托管地址降噪 | address.isCentralizedAddress 关键字识别；addressExact 降为 suspicious；测试 | 🟡 关键字清单可扩 |
 | R01 | 企业状态风险与关联组合分列、按日期提示 | statusAttention 独立字段/证据；总体风险按企业对独立评分后取最高等级；同一姓名多角色、同联系方式多来源、同一有向股权边、当前/历史/跨字段同地址均按规范化事实去重，3家及以上主体簇内事实不假定适用于每一对；弱/公共字段不自动升级，仅辅助线索时明确提示「仅发现辅助线索，不构成明显关联」；状态高关注只作独立提示，永不参与关联风险升级；摘要/结论/Excel/人工排除重算统一口径，含反例测试 | ✅ |
 | R02 | 同名不同信用代码不得合并；简称不作主键 | session 按同 USCC 去重；项目/批次分析以 USCC 主体键优先，无代码旧记录按规范名兼容并唯一映射；同名不同代码保持两个主体，同码曾用名合并；重复批次不产生虚假组合；session/projects 测试覆盖 | ✅ |
@@ -60,8 +60,8 @@
 | E03 | 共同法人股东按名称/标识核对 | v2Rules commonCorporateShareholder（仅同行法人股东） | 🟡 未用 USCC 交叉核对 |
 | E04 | 共同控股股东/母公司/同集团控制链 | v2Rules commonControl（双方≥50%）+ group 同名；v2Rules.test 含集团代码但未单测 | 🟡 |
 | E05 | 直接/间接控制路径与算法展示 | v2Rules `analyzeMultiHopEquityPaths`：捕获企业间 2-4 层股东/对外投资路径，输出 equityPath（不把乘积等同控制）；v2Rules 多跳测试 | 🟡 捕获企业内多跳已测；外部主体穿透/环路未全 |
-| E06 | 网页披露同一实际控制人 | v2Rules commonController；v2Rules.test | ✅ |
-| E07 | 网页披露同一最终受益人，实控人与受益人分列 | beneficialOwners/beneficialShareholders 提取；commonBeneficialOwner 分支；v2Rules.test | ✅ |
+| E06 | 网页披露同一实际控制人 | v2Rules commonController 仅在双方均明确披露同名实际控制人时生成；跨角色同名不冒充 E06，保留 P02 并说明双方角色；v2Rules.test 正反例 | ✅ |
+| E07 | 网页披露同一最终受益人，实控人与受益人分列 | beneficialOwners/beneficialShareholders 提取；双方均披露相同受益所有人才生成 commonBeneficialOwner；与 E06 同姓名按一个身份事实计分；v2Rules.test | ✅ |
 | E08 | 总公司与分支机构/多个分支 | branches 提取 + branchRelation；v2Rules.test（修复 equityDraft 误用 equityDirect kind） | ✅ |
 | E09 | 历史直接持股/共同股东/控制/恢复 | 历史股东区间经 shareholderChanges + roleTimeline 进入同名/同期比对；历史控制/恢复未实现 | 🟡 历史股东退出/加入已实现，控制与恢复未覆盖 |
 | E10 | 共同对外投资第三方/A→C→B | commonInvestment 共同第三方；捕获企业间 A→C→B 由 analyzeMultiHopEquityPaths 输出；测试 | 🟡 外部未捕获中间主体路径仍不可见 |

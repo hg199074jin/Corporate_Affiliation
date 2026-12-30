@@ -119,6 +119,7 @@ function buildEvidenceRows(evidence: EvidenceItem[], companies: CompanyCapture[]
       身份口径: item.identityStatus ?? "",
       关系类型: item.relationType ?? "",
       采购时点状态: item.asOfPurchaseStatus ?? "",
+      采购时点说明: item.asOfPurchaseNote ?? "",
       原始文本: item.originalText ?? "",
       人工核查状态: item.reviewStatus ?? "unreviewed",
       排除原因: item.exclusionReason ?? "",

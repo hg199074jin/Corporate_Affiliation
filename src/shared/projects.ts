@@ -1,4 +1,5 @@
-import type { CompanyCapture, HistoryRecord } from "./types";
+import { evaluateEvidenceAtPurchase, type PurchaseValidity } from "./purchaseTiming";
+import type { CompanyCapture, EvidenceItem, HistoryRecord } from "./types";
 
 export interface ProjectBatch {
   id: string;
@@ -47,6 +48,21 @@ export interface ProjectTimingFact {
   window: "1m" | "3m" | "6m" | "outside";
 }
 
+export interface ProjectPurchaseFinding {
+  batchId: string;
+  batchName: string;
+  procurementDate: string | null;
+  evidenceId: string;
+  companyNames: string[];
+  kind: EvidenceItem["kind"];
+  strength: EvidenceItem["strength"];
+  ruleId?: string;
+  description: string;
+  asOfPurchaseStatus: PurchaseValidity;
+  asOfPurchaseNote: string;
+  effectivePeriod?: { start: string | null; end: string | null } | null;
+}
+
 export interface ProjectAnalysis {
   projectId: string;
   batchCount: number;
@@ -57,6 +73,8 @@ export interface ProjectAnalysis {
   fixedCombinationAlerts: Array<{ companyNames: string[]; count: number }>;
   timingFacts: ProjectTimingFact[];
   synchronizedChanges: Array<{ batchId: string; batchName: string; item: string; companyNames: string[]; dates: string[] }>;
+  purchaseStatusCounts: Record<PurchaseValidity, number>;
+  purchaseFindings: ProjectPurchaseFinding[];
   exclusionCount: number;
 }
 
@@ -155,6 +173,14 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
   const comboMap = new Map<string, { companyNames: string[]; count: number }>();
   const timingFacts: ProjectTimingFact[] = [];
   const synchronizedChanges: ProjectAnalysis["synchronizedChanges"] = [];
+  const purchaseStatusCounts: Record<PurchaseValidity, number> = {
+    valid: 0,
+    possible: 0,
+    sequential: 0,
+    current_only: 0,
+    unknown: 0,
+  };
+  const purchaseFindings: ProjectPurchaseFinding[] = [];
   const registry = buildSubjectRegistry(project.records);
   const recordsById = new Map(project.records.map((item) => [item.id, item]));
   const seenBatches = new Set<string>();
@@ -169,6 +195,35 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
     }
     seenBatches.add(logicalKey);
     uniqueBatchCount += 1;
+    const batchProcurementDate = normalizeDate(batch.procurementDate) ?? normalizeDate(project.procurementDate);
+    for (const recordId of new Set(batch.recordIds)) {
+      const record = recordsById.get(recordId);
+      if (!record) {
+        continue;
+      }
+      for (const item of record.result.evidence) {
+        if (item.reviewStatus === "excluded" || item.strength === "statusAttention") {
+          continue;
+        }
+        const evaluation = evaluateEvidenceAtPurchase(item, record.result.companies, batchProcurementDate);
+        purchaseStatusCounts[evaluation.status] += 1;
+        purchaseFindings.push({
+          batchId: batch.id,
+          batchName: batch.name,
+          procurementDate: batchProcurementDate,
+          evidenceId: item.id,
+          companyNames: item.companyNames,
+          kind: item.kind,
+          strength: item.strength,
+          ruleId: item.ruleId,
+          description: item.description,
+          asOfPurchaseStatus: evaluation.status,
+          asOfPurchaseNote: evaluation.note,
+          effectivePeriod:
+            evaluation.effectivePeriod !== undefined ? evaluation.effectivePeriod : item.effectivePeriod ?? null,
+        });
+      }
+    }
 
     const uniqueSubjects = subjects.keys
       .map((key, index) => ({ key, name: registry.displayName(key) || subjects.names[index] || key }))
@@ -286,6 +341,8 @@ export function analyzeProject(project: AuditProject): ProjectAnalysis {
     fixedCombinationAlerts,
     timingFacts,
     synchronizedChanges,
+    purchaseStatusCounts,
+    purchaseFindings,
     exclusionCount: project.exclusions.length,
   };
 }

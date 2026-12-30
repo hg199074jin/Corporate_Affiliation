@@ -547,7 +547,8 @@ function renderProjectPanel(): void {
     return;
   }
   const analysis = analyzeProject(currentProject);
-  elements.projectAnalysis.textContent = `当前项目「${currentProject.name}」：${analysis.batchCount} 个批次、${analysis.uniqueCompanyCount} 家供应商；跨批次重复供应商 ${analysis.repeatedRecords.length} 家；重复供应商组合 ${analysis.fixedCombinations.length} 组（≥3 次提示 ${analysis.fixedCombinationAlerts.length} 组）；企业同步变更 ${analysis.synchronizedChanges.length} 组；采购前后 6 个月内变更事实 ${analysis.timingFacts.length} 条；人工排除 ${analysis.exclusionCount} 条。`;
+  const purchaseCounts = analysis.purchaseStatusCounts;
+  elements.projectAnalysis.textContent = `当前项目「${currentProject.name}」：${analysis.batchCount} 个批次、${analysis.uniqueCompanyCount} 家供应商；跨批次重复供应商 ${analysis.repeatedRecords.length} 家；重复供应商组合 ${analysis.fixedCombinations.length} 组（≥3 次提示 ${analysis.fixedCombinationAlerts.length} 组）；企业同步变更 ${analysis.synchronizedChanges.length} 组；采购前后 6 个月内变更事实 ${analysis.timingFacts.length} 条；采购时点证据：有效 ${purchaseCounts.valid}、可能 ${purchaseCounts.possible}、非同期 ${purchaseCounts.sequential}、仅当前 ${purchaseCounts.current_only}、待核实 ${purchaseCounts.unknown}；人工排除 ${analysis.exclusionCount} 条。`;
 }
 
 async function saveProjectBatch(): Promise<void> {

@@ -339,6 +339,8 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
           description: `${name}曾先后在${getCompanyDisplayName(first.company)}（${firstSummary}）与${getCompanyDisplayName(second.company)}（${secondSummary}）任职/持股，公示任职期间不重叠；如采购发生在历史期间请结合业务发生时点核实${successor.hint}`,
           ruleId: successor.ruleId,
           riskPriority: successor.ruleId ? "M" : undefined,
+          effectivePeriod: null,
+          asOfPurchaseStatus: "unknown",
         }),
       );
       continue;
@@ -356,6 +358,9 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
     const description = isDefinite
       ? `${base}；重叠期：${ranges.join("、")}（以公示变更日期为界）`
       : `${base}；任职起始日期未公示，可能重叠区间：${ranges.join("、")}，建议核实同期任职情况`;
+    const effectivePeriod = isDefinite
+      ? { start: chosen[0].start, end: chosen[0].end }
+      : { start: null, end: chosen[0].end };
 
     evidence.push(
       makeEvidence({
@@ -368,6 +373,8 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
         originalValues: [firstSummary, secondSummary],
         normalizedValues: [personKey],
         description,
+        effectivePeriod,
+        asOfPurchaseStatus: "unknown",
       }),
     );
   }

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "企业关联比对",
   "description": "用于风险鸟页面的企业关联比对辅助工具。",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "permissions": ["storage", "sidePanel", "tabs", "activeTab", "scripting"],
   "host_permissions": ["https://www.riskbird.com/*"],
   "background": {

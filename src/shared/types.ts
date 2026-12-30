@@ -272,6 +272,7 @@ export interface EvidenceItem {
   relationType?: string;
   effectivePeriod?: { start: string | null; end: string | null } | null;
   asOfPurchaseStatus?: "valid" | "possible" | "sequential" | "current_only" | "unknown";
+  asOfPurchaseNote?: string;
   sourceRefs?: Array<{ companyId: string; url: string; section: string; capturedAt: number; rawText?: string }>;
   originalText?: string;
   riskPriority?: "H" | "M" | "L" | "info" | "dedup";

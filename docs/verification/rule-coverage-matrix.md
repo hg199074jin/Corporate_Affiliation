@@ -40,7 +40,7 @@
 | H05 | 采购日前 1/3/6 月关键变更时间窗 | projects.ts classifyTiming/analyzeProject timingFacts；projects.test | 🟡 仅人员/住所 retained 变更；股东/控制等未覆盖 |
 | H06 | 采购后恢复/多企业同步变更 | projects.analyzeProject.synchronizedChanges：按 USCC 主体键识别同批次不同企业 31 天内同类变更事实，重复导入/保存逻辑批次先去重；未实现“恢复原状”判定 | 🟡 |
 | H07 | 原企业注销后人员新设/转移/曾用名追踪 | 当注销/吊销日期早于对方成立日期且同一人历史非同期时，historicalSequential 描述追加原企业退出/新设承接线索并标 ruleId=H07；曾用名自动追踪未做、需人工核实 | 🟡 |
-| H08 | 采购日回溯：标注当日有效/非同期/仅当前/未知 | EvidenceItem.asOfPurchaseStatus + effectivePeriod；各证据按 current_only/unknown 等写入；项目 timingFacts | 🟡 未对所有证据按采购日精确回溯 |
+| H08 | 采购日回溯：标注当日有效/非同期/仅当前/未知 | purchaseTiming.evaluateEvidenceAtPurchase：按证据类型、roleTimeline 区间、采集日与采购日输出 valid/possible/sequential/current_only/unknown 并附说明；历史同期补 effectivePeriod；项目分析 purchaseStatusCounts/purchaseFindings；测试覆盖历史同期、起始未公示、已结束、当前快照、离任再任职恢复与日期缺失 | ✅ |
 | Y01 | 主页电话覆盖优先，按需年报历史值 | 默认采主页电话；年报按需未实现；年报链接元数据已采 | 🟡 |
 | Y02 | 主页邮箱覆盖优先，按需年报历史值 | 同上 | 🟡 |
 | Y03 | 主页地址/网站优先，按需年报补查 | 同上 | 🟡 |

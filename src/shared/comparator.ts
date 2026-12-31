@@ -1,8 +1,29 @@
 import { buildComparisonConclusion } from "./conclusion";
+import { compareAddresses as compareAddressParts, parseAddress } from "./address";
+import { getCaptureSource } from "./cicpa";
+import { consolidateCaptures } from "./sourceMerge";
 import { getCompanyDisplayName } from "./format";
 import { getPhoneTail, normalizeAddressTokens, normalizeEmail, normalizePersonName, normalizePhoneList } from "./normalize";
 import { buildRoleIntervals, formatRoleInterval, type RoleInterval } from "./roleTimeline";
-import type { CompanyCapture, ComparisonResult, EvidenceItem, EvidenceKind, RiskLevel } from "./types";
+import {
+  analyzeCurrentAddressDraft,
+  analyzeBusinessScope,
+  analyzeCommonPersonnelTeam,
+  analyzeEquityAndControl,
+  analyzeHistoricalAddresses,
+  analyzeMultiHopEquityPaths,
+  analyzePublicEvents,
+  analyzeSharedWebsite,
+  buildPairAssessments,
+} from "./v2Rules";
+import type {
+  CompanyCapture,
+  ComparisonResult,
+  EvidenceItem,
+  EvidenceKind,
+  EvidenceSourceRef,
+  RiskLevel,
+} from "./types";
 
 interface ComparablePerson {
   normalized: string;
@@ -67,6 +88,7 @@ const PUBLIC_EMAIL_DOMAINS = new Set([
 
 export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.now()): ComparisonResult {
   const evidence: EvidenceItem[] = [];
+  companies = consolidateCaptures(companies);
   const prepared = new Map(companies.map((company) => [company.id, prepareCompany(company)]));
 
   for (const company of companies) {
@@ -98,18 +120,66 @@ export function compareCompanies(companies: CompanyCapture[], comparedAt = Date.
     }
   }
 
-  const builtConclusion = buildComparisonConclusion(companies, evidence);
+  const companyById = new Map(companies.map((company) => [company.id, company]));
+  for (const item of analyzeMultiHopEquityPaths(companies)) {
+    const left = companyById.get(item.companyIds[0]);
+    const right = companyById.get(item.companyIds[1]);
+    if (!left || !right) {
+      continue;
+    }
+    if (
+      evidence.some(
+        (existing) =>
+          existing.kind === "equityPath" &&
+          existing.companyIds.includes(left.id) &&
+          existing.companyIds.includes(right.id),
+      )
+    ) {
+      continue;
+    }
+    evidence.push(
+      makeEvidence({
+        companies: [left, right],
+        kind: item.draft.kind,
+        strength: item.draft.strength,
+        riskLevel: item.draft.riskLevel,
+        fieldLabel: item.draft.fieldLabel,
+        matchedValue: item.draft.matchedValue,
+        originalValues: item.draft.originalValues,
+        normalizedValues: item.draft.normalizedValues,
+        description: item.draft.description,
+        ruleId: item.draft.ruleId,
+        riskPriority: item.draft.riskPriority,
+        factKey: item.draft.factKey,
+        identityStatus: item.draft.identityStatus,
+        evidenceConfidence: item.draft.evidenceConfidence,
+        relationType: item.draft.relationType,
+        effectivePeriod: item.draft.effectivePeriod,
+        asOfPurchaseStatus: item.draft.asOfPurchaseStatus,
+        originalText: item.draft.originalText,
+        sourceRefs: item.draft.sourceRefs,
+      }),
+    );
+  }
+
+  const sourceRefsWithVerification = evidence.map((item) => ({
+    ...item,
+    crossSourceVerified: (item.sourceRefs ?? []).some((ref) => ref.source === "cicpa") &&
+      (item.sourceRefs ?? []).some((ref) => ref.source !== "cicpa"),
+  }));
+  const rebuilt = buildComparisonConclusion(companies, sourceRefsWithVerification);
 
   return {
     id: `comparison-${comparedAt}`,
     comparedAt,
     companies,
     companyIds: companies.map((company) => company.id),
-    riskLevel: builtConclusion.riskLevel,
-    conclusion: builtConclusion.conclusion,
-    summary: builtConclusion.summary,
-    evidence,
-    warnings: builtConclusion.warnings,
+    riskLevel: rebuilt.riskLevel,
+    conclusion: rebuilt.conclusion,
+    summary: rebuilt.summary,
+    evidence: sourceRefsWithVerification,
+    warnings: rebuilt.warnings,
+    pairAssessments: buildPairAssessments(companies, sourceRefsWithVerification),
   };
 }
 
@@ -196,8 +266,178 @@ function comparePair(first: PreparedCompany, second: PreparedCompany): EvidenceI
   }
   evidence.push(...compareHistoricalRoles(first, second, currentMatchedKeys));
   evidence.push(...compareAddresses(first, second));
+  for (const draft of [
+    ...analyzeEquityAndControl(first.company, second.company),
+    ...analyzePublicEvents(first.company, second.company),
+    ...(analyzeSharedWebsite(first.company, second.company)
+      ? [analyzeSharedWebsite(first.company, second.company)!]
+      : []),
+    ...analyzeHistoricalAddresses(first.company, second.company),
+    ...(analyzeBusinessScope(first.company, second.company) ? [analyzeBusinessScope(first.company, second.company)!] : []),
+    ...(analyzeCommonPersonnelTeam(first.company, second.company)
+      ? [analyzeCommonPersonnelTeam(first.company, second.company)!]
+      : []),
+  ]) {
+    evidence.push(
+      makeEvidence({
+        companies: [first.company, second.company],
+        kind: draft.kind,
+        strength: draft.strength,
+        riskLevel: draft.riskLevel,
+        fieldLabel: draft.fieldLabel,
+        matchedValue: draft.matchedValue,
+        originalValues: draft.originalValues,
+        normalizedValues: draft.normalizedValues,
+        description: draft.description,
+        ruleId: draft.ruleId,
+        riskPriority: draft.riskPriority,
+        identityStatus: draft.identityStatus,
+        evidenceConfidence: draft.evidenceConfidence,
+        relationType: draft.relationType,
+        effectivePeriod: draft.effectivePeriod,
+        asOfPurchaseStatus: draft.asOfPurchaseStatus,
+        originalText: draft.originalText,
+        sourceRefs: draft.sourceRefs,
+      }),
+    );
+  }
+
+  applyLifecycleSuccessionContext(first.company, second.company, evidence);
 
   return evidence;
+}
+
+function applyLifecycleSuccessionContext(
+  first: CompanyCapture,
+  second: CompanyCapture,
+  evidence: EvidenceItem[],
+): void {
+  const succession = describeLifecycleSuccession(first, second);
+  if (!succession) {
+    return;
+  }
+  const { ended, created, cancellationDate, establishmentDate } = succession;
+  const endedName = getCompanyDisplayName(ended);
+  const createdName = getCompanyDisplayName(created);
+  const lifecycle = `${endedName}已于${cancellationDate}注销，${createdName}成立于${establishmentDate}，两主体存续期不重叠`;
+  const successionNote =
+    "注销主体留存信息与新设主体重合，可能存在业务/人员承接线索，需核实，不认定实际承接、同一控制或串标";
+  const relatedKinds = new Set<EvidenceKind>([
+    "legalRepresentative",
+    "samePersonName",
+    "exactPhone",
+    "phoneTail",
+    "exactEmail",
+    "emailDomain",
+    "commonController",
+    "commonBeneficialOwner",
+    "commonControl",
+    "commonPartner",
+    "commonCorporateShareholder",
+  ]);
+  for (const item of evidence) {
+    if (!relatedKinds.has(item.kind)) {
+      continue;
+    }
+    if (item.kind === "legalRepresentative") {
+      item.description = `注销主体${endedName}注销前留存的法定代表人姓名${item.matchedValue}与新设主体${createdName}页面登记法定代表人一致；${lifecycle}，不构成同期任职；${successionNote}`;
+    } else if (item.kind === "samePersonName") {
+      item.description = `注销主体${endedName}注销前留存的人员/股东信息与新设主体${createdName}出现相同姓名${item.matchedValue}；${lifecycle}，不构成同期任职；${successionNote}`;
+    } else if (item.kind === "exactPhone" || item.kind === "phoneTail") {
+      item.description = `注销主体${endedName}注销前留存联系电话与新设主体${createdName}联系电话重合（${item.matchedValue}）；${lifecycle}，不能视为采购日或当前仍有效的共用联系电话；${successionNote}`;
+    } else if (item.kind === "exactEmail" || item.kind === "emailDomain") {
+      item.description = `注销主体${endedName}注销前留存邮箱信息与新设主体${createdName}邮箱信息重合（${item.matchedValue}）；${lifecycle}，不能视为当前仍有效的共用邮箱；${successionNote}`;
+    } else {
+      item.description = `${item.description}；${lifecycle}，注销主体留存控制/受益信息与新设主体重合，不构成同期共同控制；${successionNote}`;
+    }
+  }
+
+  const existingH07 = new Set(
+    evidence.filter((item) => item.ruleId === "H07").map((item) => normalizePersonName(item.matchedValue)),
+  );
+  for (const [personKey, displayName] of sharedLifecycleNames(ended, created)) {
+    if (existingH07.has(personKey)) {
+      continue;
+    }
+    existingH07.add(personKey);
+    evidence.push(
+      makeEvidence({
+        kind: "historicalSequential",
+        strength: "suspicious",
+        riskLevel: "low",
+        companies: [first, second],
+        fieldLabel: "注销后新设承接线索（待核实）",
+        matchedValue: displayName,
+        originalValues: [`${endedName}（注销前留存）`, `${createdName}（新设后登记）`],
+        normalizedValues: [personKey],
+        description: `注销主体${endedName}留存信息与新设主体${createdName}重合：出现相同人员/受益所有人/关联主体名称「${displayName}」；${lifecycle}，不构成同期任职或共同控制。可能存在业务/人员承接线索，需核实，不认定实际承接、同一控制或串标`,
+        ruleId: "H07",
+        riskPriority: "M",
+        evidenceConfidence: "low",
+        relationType: "post_cancellation_succession_clue",
+        asOfPurchaseStatus: "unknown",
+        originalText: `${endedName}（注销前留存） / ${createdName}（新设）: ${displayName}`,
+      }),
+    );
+  }
+}
+
+function describeLifecycleSuccession(
+  first: CompanyCapture,
+  second: CompanyCapture,
+):
+  | { ended: CompanyCapture; created: CompanyCapture; cancellationDate: string; establishmentDate: string }
+  | null {
+  for (const pair of [
+    { ended: first, created: second },
+    { ended: second, created: first },
+  ]) {
+    const attention = pair.ended.statusAttention;
+    if (
+      attention?.kind === "cancellation" &&
+      attention.date &&
+      pair.created.establishmentDate &&
+      pair.created.establishmentDate > attention.date
+    ) {
+      return {
+        ended: pair.ended,
+        created: pair.created,
+        cancellationDate: attention.date,
+        establishmentDate: pair.created.establishmentDate,
+      };
+    }
+  }
+  return null;
+}
+
+function sharedLifecycleNames(
+  ended: CompanyCapture,
+  created: CompanyCapture,
+): Array<[string, string]> {
+  const collect = (company: CompanyCapture): Map<string, string> => {
+    const map = new Map<string, string>();
+    const add = (name: string | null | undefined): void => {
+      const raw = (name ?? "").trim();
+      const key = normalizePersonName(raw);
+      if (key && raw && !map.has(key)) {
+        map.set(key, raw);
+      }
+    };
+    add(company.legalRepresentative);
+    for (const person of company.executives ?? []) add(person.name);
+    for (const name of company.shareholders ?? []) add(name);
+    for (const controller of company.actualControllers ?? []) add(controller.name);
+    for (const owner of company.beneficialOwners ?? []) add(owner.name);
+    for (const owner of company.beneficialShareholders ?? []) add(owner.name);
+    for (const partner of company.partners ?? []) add(partner.name);
+    for (const branch of company.branches ?? []) add(branch.manager);
+    return map;
+  };
+  const endedNames = collect(ended);
+  const createdNames = collect(created);
+  return Array.from(endedNames.entries())
+    .filter(([key]) => createdNames.has(key))
+    .map(([key, display]) => [key, display] as [string, string]);
 }
 
 interface RoleOverlapResult {
@@ -236,6 +476,27 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
     const isDefinite = definitePairs.length > 0;
     const chosen = isDefinite ? definitePairs : possiblePairs;
     if (chosen.length === 0) {
+      const firstSummary = uniqueRoleIntervals(firstIntervals).map(formatRoleInterval).join("；");
+      const secondSummary = uniqueRoleIntervals(secondIntervals).map(formatRoleInterval).join("；");
+      const name = firstIntervals[0]?.name ?? secondIntervals[0]?.name ?? personKey;
+      const successor = describeSuccessorContext(first.company, second.company);
+      evidence.push(
+        makeEvidence({
+          kind: "historicalSequential",
+          strength: "suspicious",
+          riskLevel: "low",
+          companies: [first.company, second.company],
+          fieldLabel: "历史非同期任职/持股",
+          matchedValue: name,
+          originalValues: [firstSummary, secondSummary],
+          normalizedValues: [personKey],
+          description: `${name}曾先后在${getCompanyDisplayName(first.company)}（${firstSummary}）与${getCompanyDisplayName(second.company)}（${secondSummary}）任职/持股，公示任职期间不重叠；如采购发生在历史期间请结合业务发生时点核实${successor.hint}`,
+          ruleId: successor.ruleId,
+          riskPriority: successor.ruleId ? "M" : undefined,
+          effectivePeriod: null,
+          asOfPurchaseStatus: "unknown",
+        }),
+      );
       continue;
     }
 
@@ -251,6 +512,9 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
     const description = isDefinite
       ? `${base}；重叠期：${ranges.join("、")}（以公示变更日期为界）`
       : `${base}；任职起始日期未公示，可能重叠区间：${ranges.join("、")}，建议核实同期任职情况`;
+    const effectivePeriod = isDefinite
+      ? { start: chosen[0].start, end: chosen[0].end }
+      : { start: null, end: chosen[0].end };
 
     evidence.push(
       makeEvidence({
@@ -263,11 +527,36 @@ function compareHistoricalRoles(first: PreparedCompany, second: PreparedCompany,
         originalValues: [firstSummary, secondSummary],
         normalizedValues: [personKey],
         description,
+        effectivePeriod,
+        asOfPurchaseStatus: "unknown",
       }),
     );
   }
 
   return evidence;
+}
+
+function describeSuccessorContext(first: CompanyCapture, second: CompanyCapture): { hint: string; ruleId?: string } {
+  const pairs: Array<{ ended: CompanyCapture; created: CompanyCapture }> = [
+    { ended: first, created: second },
+    { ended: second, created: first },
+  ];
+  for (const pair of pairs) {
+    const attention = pair.ended.statusAttention;
+    if (
+      attention &&
+      (attention.kind === "cancellation" || attention.kind === "revocation") &&
+      attention.date &&
+      pair.created.establishmentDate &&
+      pair.created.establishmentDate > attention.date
+    ) {
+      return {
+        hint: `；${getCompanyDisplayName(pair.ended)}已于${attention.date}${attention.label}，${getCompanyDisplayName(pair.created)}成立于${pair.created.establishmentDate}，存在原企业退出后新设主体/人员承接线索，需核实`,
+        ruleId: "H07",
+      };
+    }
+  }
+  return { hint: "" };
 }
 
 function groupRoleIntervals(intervals: RoleInterval[]): Map<string, RoleInterval[]> {
@@ -476,9 +765,36 @@ function comparePeople(first: PreparedCompany, second: PreparedCompany, alreadyM
 }
 
 function compareAddresses(first: PreparedCompany, second: PreparedCompany): EvidenceItem[] {
-  const sharedTokens = first.addressTokens.filter((token) => second.addressTokens.includes(token));
+  const exactDraft = analyzeCurrentAddressDraft(first.company, second.company);
+  if (exactDraft) {
+    return [
+      makeEvidence({
+        companies: [first.company, second.company],
+        kind: exactDraft.kind,
+        strength: exactDraft.strength,
+        riskLevel: exactDraft.riskLevel,
+        fieldLabel: exactDraft.fieldLabel,
+        matchedValue: exactDraft.matchedValue,
+        originalValues: exactDraft.originalValues,
+        normalizedValues: exactDraft.normalizedValues,
+        description: exactDraft.description,
+        ruleId: exactDraft.ruleId,
+        riskPriority: exactDraft.riskPriority,
+        identityStatus: exactDraft.identityStatus,
+        evidenceConfidence: exactDraft.evidenceConfidence,
+        relationType: exactDraft.relationType,
+        effectivePeriod: exactDraft.effectivePeriod,
+        asOfPurchaseStatus: exactDraft.asOfPurchaseStatus,
+        originalText: exactDraft.originalText,
+        sourceRefs: exactDraft.sourceRefs,
+      }),
+    ];
+  }
 
-  if (sharedTokens.length < 2) {
+  const addressMatch = compareAddressParts(parseAddress(first.company.address), parseAddress(second.company.address));
+  const sharedTokens = first.addressTokens.filter((token) => second.addressTokens.includes(token));
+  const strongEnoughTokens = sharedTokens.length >= 2;
+  if (!strongEnoughTokens && addressMatch.level === "none") {
     return [];
   }
 
@@ -489,10 +805,12 @@ function compareAddresses(first: PreparedCompany, second: PreparedCompany): Evid
       riskLevel: "low",
       companies: [first.company, second.company],
       fieldLabel: "注册地址",
-      matchedValue: sharedTokens.join("、"),
+      matchedValue: strongEnoughTokens ? sharedTokens.join("、") : addressMatch.reason,
       originalValues: [first.company.address ?? "", second.company.address ?? ""],
-      normalizedValues: sharedTokens,
-      description: "两家企业注册地址存在多个相同关键地址片段",
+      normalizedValues: strongEnoughTokens ? sharedTokens : [addressMatch.reason],
+      description: strongEnoughTokens
+        ? `两家企业注册地址存在多个相同关键地址片段${addressMatch.level !== "none" ? `（${addressMatch.reason}）` : ""}`
+        : `注册地址层级相似：${addressMatch.reason}`,
     }),
   ];
 }
@@ -518,6 +836,9 @@ function collectPeople(company: CompanyCapture): ComparablePerson[] {
   }
 
   for (const shareholder of company.shareholders ?? []) {
+    if (looksLikeOrganization(shareholder)) {
+      continue;
+    }
     people.push({
       normalized: normalizePersonName(shareholder),
       original: shareholder,
@@ -526,7 +847,39 @@ function collectPeople(company: CompanyCapture): ComparablePerson[] {
     });
   }
 
+  const addExtraPerson = (name: string | null | undefined, role: string): void => {
+    const cleaned = (name ?? "").trim();
+    if (!cleaned || looksLikeOrganization(cleaned)) {
+      return;
+    }
+    people.push({
+      normalized: normalizePersonName(cleaned),
+      original: cleaned,
+      role,
+      fromAssociatedPerson: true,
+    });
+  };
+  for (const controller of company.actualControllers ?? []) {
+    addExtraPerson(controller.name, `实际控制人（${controller.sourceSection}）`);
+  }
+  for (const owner of company.beneficialOwners ?? []) {
+    addExtraPerson(owner.name, "受益所有人");
+  }
+  for (const owner of company.beneficialShareholders ?? []) {
+    addExtraPerson(owner.name, "受益股东");
+  }
+  for (const branch of company.branches ?? []) {
+    addExtraPerson(branch.manager, "分支机构负责人");
+  }
+  for (const partner of company.partners ?? []) {
+    addExtraPerson(partner.name, partner.role || "合伙人");
+  }
+
   return people;
+}
+
+function looksLikeOrganization(name: string): boolean {
+  return /(公司|企业|合伙|事务所|中心|集团|基金|银行|研究院|协会|合作社|厂|店)$/.test(name.replace(/\s+/g, ""));
 }
 
 function formatPersonMatchDescription(
@@ -557,7 +910,25 @@ function makeEvidence(input: {
   originalValues: string[];
   normalizedValues: string[];
   description: string;
+  ruleId?: string;
+  riskPriority?: "H" | "M" | "L" | "info" | "dedup";
+  factKey?: string;
+  identityStatus?: string;
+  evidenceConfidence?: "exact" | "high" | "medium" | "low";
+  relationType?: string;
+  effectivePeriod?: { start: string | null; end: string | null } | null;
+  asOfPurchaseStatus?: "valid" | "possible" | "sequential" | "current_only" | "unknown";
+  originalText?: string;
+  sourceRefs?: EvidenceSourceRef[];
 }): EvidenceItem {
+  const ruleId = input.ruleId ?? DEFAULT_RULE_IDS[input.kind];
+  const riskPriority =
+    input.riskPriority ?? (input.strength === "strong" ? "H" : input.strength === "suspicious" ? "M" : "info");
+  const identityStatus =
+    input.identityStatus ??
+    (input.kind === "samePersonName" || input.kind === "legalRepresentative" || input.kind === "historicalOverlap"
+      ? "name_exact"
+      : "field_exact_or_similar");
   return {
     id: `${input.kind}-${input.companies.map((company) => company.id).join("-")}-${input.normalizedValues.join("-")}`,
     kind: input.kind,
@@ -570,5 +941,135 @@ function makeEvidence(input: {
     originalValues: input.originalValues,
     normalizedValues: input.normalizedValues,
     description: input.description,
+    ruleId,
+    ruleVersion: "2.0",
+    factKey: input.factKey,
+    identityStatus,
+    evidenceConfidence: input.evidenceConfidence ?? (input.strength === "strong" ? "high" : "medium"),
+    relationType: input.relationType ?? input.kind,
+    effectivePeriod: input.effectivePeriod ?? null,
+    asOfPurchaseStatus: input.asOfPurchaseStatus ?? "current_only",
+    sourceRefs: input.sourceRefs ?? buildDefaultSourceRefs(input.companies, input.kind, input.fieldLabel, input.originalText),
+    crossSourceVerified: hasMultipleSources(input.sourceRefs ?? []),
+    originalText: input.originalText ?? input.originalValues.join("；"),
+    riskPriority,
+    reviewStatus: "unreviewed",
   };
 }
+
+function buildDefaultSourceRefs(
+  companies: CompanyCapture[],
+  kind: EvidenceKind,
+  fieldLabel: string,
+  originalText: string | undefined,
+): EvidenceSourceRef[] {
+  const refs: EvidenceSourceRef[] = [];
+  for (const company of companies) {
+    const snapshots = company.sourceSnapshots
+      ? (Object.entries(company.sourceSnapshots) as Array<[string, CompanyCapture]>).filter(([, snapshot]) => Boolean(snapshot))
+      : [[getCaptureSource(company), company] as [string, CompanyCapture]];
+    const matched = snapshots.filter(([, snapshot]) => sourceSupportsKind(snapshot, kind));
+    const selected = matched.length > 0 ? matched : [[getCaptureSource(company), company] as [string, CompanyCapture]];
+    for (const [source, snapshot] of selected) {
+      refs.push({
+        companyId: company.id,
+        url: snapshot.sourceUrl,
+        section: fieldLabel,
+        module: fieldLabel,
+        capturedAt: snapshot.capturedAt,
+        rawText: originalText,
+        source: source === "cicpa" ? "cicpa" : "riskbird",
+      });
+    }
+  }
+  return refs;
+}
+
+function hasMultipleSources(refs: EvidenceSourceRef[]): boolean {
+  return new Set(refs.map((ref) => ref.source ?? "riskbird")).size > 1;
+}
+
+function sourceSupportsKind(company: CompanyCapture, kind: EvidenceKind): boolean {
+  switch (kind) {
+    case "legalRepresentative":
+      return Boolean(company.legalRepresentative);
+    case "samePersonName":
+      return Boolean(
+        company.legalRepresentative ||
+          company.executives.length ||
+          company.shareholders.length ||
+          company.actualControllers?.length ||
+          company.beneficialOwners?.length ||
+          company.branches?.length ||
+          company.partners?.length,
+      );
+    case "exactPhone":
+    case "phoneTail":
+      return company.phones.length > 0;
+    case "exactEmail":
+    case "emailDomain":
+      return Boolean(company.email) || company.emails.length > 0;
+    case "addressExact":
+    case "addressHierarchy":
+    case "addressSimilarity":
+    case "historicalAddress":
+      return Boolean(company.address) || Boolean(company.addressRecords?.length);
+    case "historicalOverlap":
+    case "historicalOverlapPossible":
+    case "historicalSequential":
+      return Boolean(company.personnelChanges.length || company.changeRecords.length);
+    case "commonController":
+      return Boolean(company.actualControllers?.length);
+    case "commonBeneficialOwner":
+      return Boolean(company.beneficialOwners?.length);
+    case "commonInvestment":
+    case "equityDirect":
+    case "equityPath":
+      return Boolean(company.outboundInvestments?.length || company.shareholderDetails?.length);
+    case "branchRelation":
+      return Boolean(company.branches?.length);
+    case "commonPartner":
+      return Boolean(company.partners?.length);
+    case "commonBidding":
+      return Boolean(company.biddingRecords?.length);
+    case "commonLicense":
+      return Boolean(company.administrativeLicenses?.length || company.qualificationCertificates?.length);
+    case "commonBusinessScope":
+      return Boolean(company.businessScope);
+    case "commonPersonnelTeam":
+      return company.executives.length > 0;
+    case "commonRecruitment":
+      return Boolean(company.recruitmentRecords?.length);
+    case "commonWebsite":
+      return Boolean(company.website) || Boolean(company.websiteRecords?.length);
+    default:
+      return true;
+  }
+}
+
+const DEFAULT_RULE_IDS: Partial<Record<EvidenceKind, string>> = {
+  legalRepresentative: "P01",
+  samePersonName: "P02",
+  exactPhone: "C01",
+  phoneTail: "C02",
+  exactEmail: "C04",
+  emailDomain: "C05",
+  addressExact: "A01",
+  addressSimilarity: "A03",
+  addressHierarchy: "A03",
+  historicalAddress: "A04",
+  historicalOverlap: "H01",
+  historicalOverlapPossible: "H02",
+  historicalSequential: "H03",
+  equityDirect: "E01",
+  commonCorporateShareholder: "E03",
+  commonControl: "E04",
+  commonController: "E06",
+  commonBeneficialOwner: "E07",
+  branchRelation: "E08",
+  commonInvestment: "E10",
+  commonPartner: "E11",
+  commonBidding: "B01",
+  commonLicense: "B06",
+  statusAttention: "R01",
+};

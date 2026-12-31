@@ -1,9 +1,11 @@
+import type { AuditProject } from "../shared/projects";
 import type { CompanyCapture, ComparisonResult, HistoryRecord } from "../shared/types";
 
 export const STORAGE_KEYS = {
   captures: "corporateAffiliationCaptures",
   currentComparison: "corporateAffiliationCurrentComparison",
   history: "corporateAffiliationHistory",
+  projects: "corporateAffiliationProjects",
 } as const;
 
 export async function readCaptures(): Promise<CompanyCapture[]> {
@@ -31,6 +33,15 @@ export async function readHistory(): Promise<HistoryRecord[]> {
 
 export async function writeHistory(records: HistoryRecord[]): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.history]: records });
+}
+
+export async function readProjects(): Promise<AuditProject[]> {
+  const value = await readStorageValue(STORAGE_KEYS.projects);
+  return Array.isArray(value) ? (value as AuditProject[]) : [];
+}
+
+export async function writeProjects(projects: AuditProject[]): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.projects]: projects });
 }
 
 async function readStorageValue(key: string): Promise<unknown> {

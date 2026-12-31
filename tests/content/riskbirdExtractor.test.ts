@@ -56,6 +56,48 @@ describe("extractRiskbirdCompany", () => {
     expect(capture.establishmentDate).toBe("2013-05-06");
   });
 
+  it("handles individual-business page: operator, status 其他, 经营异常 tag, explicit empty fields and duplicated address prefix", () => {
+    const document = new JSDOM(
+      `
+      <div class="info-basic-content">
+        <div class="info-basic-name">
+          <div class="xs-clip-text xs-clip-on info-basic-grow-bold">开封市测试百货商行
+            <div class="popover-box"><div class="popover-tag"><span class="before-text">其他</span></div></div>
+            <span class="new-clip-btn">复制</span>
+          </div>
+        </div>
+        <div class="info-basic-tags">
+          <div class="popover-tag">个体工商户</div>
+          <div class="red popover-tag"><span class="before-text">经营异常</span></div>
+        </div>
+        <div class="info-basic-table">
+          <div class="info-basic-grow">经营者： 测试经营者</div>
+          <div class="info-basic-grow">邮箱： 暂无</div>
+          <div class="info-basic-grow">官网： www.example-shop.cn</div>
+        </div>
+        <table><tbody>
+          <tr><th>注册地址</th><td>河南省开封市金明区河南省开封市金明区杏花营农场农垦路013号复制</td></tr>
+        </tbody></table>
+        <p>高级职员 0</p>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/individual-business.html" },
+    ).window.document;
+
+    const capture = extractRiskbirdCompany(document);
+
+    expect(capture.legalRepresentative).toBe("测试经营者");
+    expect(capture.status).toBe("其他");
+    expect(capture.statusAttention).toMatchObject({ kind: "abnormal", label: "经营异常" });
+    expect(capture.website).toBe("www.example-shop.cn");
+    expect(capture.address).toBe("河南省开封市金明区杏花营农场农垦路013号");
+    expect(capture.emptyFields).toEqual(expect.arrayContaining(["email", "executives"]));
+    expect(capture.missingFields).not.toContain("legalRepresentative");
+    expect(capture.missingFields).not.toContain("status");
+    expect(capture.missingFields).not.toContain("email");
+    expect(capture.missingFields).not.toContain("executives");
+  });
+
   it("records missing fields and warns when more phones are not expanded", () => {
     const document = new JSDOM(
       `
@@ -664,6 +706,7 @@ describe("extractRiskbirdCompany", () => {
             <tr><td>2</td><td>2024-06-10</td><td>主要人员变更</td><td>甲 [退出] 丙</td><td>乙 [新增] 丙</td></tr>
             <tr><td>3</td><td>2024-06-10</td><td>联络员变更</td><td>甲 [退出]</td><td>丁 [新增]</td></tr>
             <tr><td>4</td><td>2024-06-10</td><td>公司住所变更</td><td>旧地址</td><td>新地址</td></tr>
+            <tr><td>5</td><td>2024-06-10</td><td>股东出资变更</td><td>投资方: 甲，出资额: 100.00万元 [退出]</td><td>投资方: 乙，出资额: 60.00万元 [新增] 投资方: 丙，出资额: 40.00万元 [新增]</td></tr>
           </tbody>
         </table>
       </div>
@@ -697,6 +740,16 @@ describe("extractRiskbirdCompany", () => {
       { date: "2024-06-10", item: "财务负责人", before: "甲 [退出]", after: "乙 [新增]" },
       { date: "2024-06-10", item: "主要人员变更", before: "甲 [退出] 丙", after: "乙 [新增] 丙" },
       { date: "2024-06-10", item: "公司住所变更", before: "旧地址", after: "新地址" },
+    ]);
+    expect(capture.shareholderChanges).toEqual([
+      {
+        date: "2024-06-10",
+        item: "股东出资变更",
+        before: "投资方: 甲,出资额: 100.00万元 [退出]",
+        after: "投资方: 乙,出资额: 60.00万元 [新增] 投资方: 丙,出资额: 40.00万元 [新增]",
+        joined: ["乙", "丙"],
+        left: ["甲"],
+      },
     ]);
   });
 
@@ -764,5 +817,13 @@ describe("extractRiskbirdCompany", () => {
     });
     expect(collected.changeRecords).toHaveLength(2);
     expect(document.querySelector(".el-pager li.is-active")?.textContent?.trim()).toBe("1");
+    expect(collected.coverage).toMatchObject({
+      state: "loaded",
+      expected: null,
+      collected: 2,
+      pages: 2,
+      visitedPages: 2,
+    });
+    expect(collected.coverage?.timeRange).toEqual({ start: "2023-01-01", end: "2024-06-10" });
   });
 });

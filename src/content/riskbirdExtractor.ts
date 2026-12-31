@@ -1,7 +1,16 @@
 import { riskbirdLabelKeywords, riskbirdSelectors } from "./riskbirdSelectors";
+import { extractRiskbirdV2Fields, readRiskbirdMenuCounts } from "./riskbirdV2Extractor";
 import { findStatusAttentionMatch } from "../shared/labels";
 import { makeCompanyShortName, normalizePersonName, normalizePhoneList } from "../shared/normalize";
-import type { ChangeRecord, CompanyCapture, PersonnelChangeRecord, PersonnelRoleCategory, StatusAttention } from "../shared/types";
+import type {
+  ChangeRecord,
+  CompanyCapture,
+  ModuleCaptureStatus,
+  PersonnelChangeRecord,
+  PersonnelRoleCategory,
+  ShareholderChangeRecord,
+  StatusAttention,
+} from "../shared/types";
 
 const REQUIRED_FIELDS: Array<keyof Pick<
   CompanyCapture,
@@ -19,7 +28,9 @@ const MORE_TRIGGER_PATTERN = /^更多\s*\d*$/;
 export interface PreparedPersonnelChanges {
   records: PersonnelChangeRecord[];
   changeRecords: ChangeRecord[];
+  shareholderChanges: ShareholderChangeRecord[];
   warnings: string[];
+  coverage?: ModuleCaptureStatus;
 }
 
 export function extractRiskbirdCompany(
@@ -40,17 +51,24 @@ export function extractRiskbirdCompany(
   const legalRepresentative =
     normalizePersonText(extractByLabels(document, riskbirdLabelKeywords.legalRepresentative)) ||
     normalizePersonText(extractTextValue(pageText, riskbirdLabelKeywords.legalRepresentative));
-  const address = extractByLabels(document, riskbirdLabelKeywords.address) || extractTextValue(pageText, riskbirdLabelKeywords.address);
+  const rawAddress =
+    extractByLabels(document, riskbirdLabelKeywords.address) || extractTextValue(pageText, riskbirdLabelKeywords.address);
+  const address = collapseRepeatedAddressPrefix(rawAddress);
   const emails = extractEmails(document, pageText);
   const email = emails[0] ?? null;
+  const rawWebsite =
+    extractByLabels(document, riskbirdLabelKeywords.website) || extractTextValue(pageText, riskbirdLabelKeywords.website);
+  const website = normalizeWebsiteValue(rawWebsite);
   const phoneResult = extractPhones(document);
   const shareholders = extractShareholders(document);
   const executives = extractExecutives(document);
-  const statusAttention = parseStatusAttention(status, pageText);
+  const statusAttention = parseStatusAttention(status, pageText) ?? extractHeaderTagStatusAttention(document);
   const establishmentDate = extractEstablishmentDate(document, pageText);
   const personnelChanges = preparedPersonnelChanges ?? extractPersonnelChangesFromDocument(document);
+  const v2Fields = extractRiskbirdV2Fields(document, pageText, address || null, personnelChanges.changeRecords ?? []);
 
   const capture: CompanyCapture = {
+    ...v2Fields,
     id: makeCaptureId(sourceUrl, companyName),
     companyName,
     shortName: makeCompanyShortName(companyName),
@@ -62,19 +80,29 @@ export function extractRiskbirdCompany(
     phones: phoneResult.phones,
     email,
     emails,
+    website,
     shareholders,
     personnelChanges: personnelChanges.records,
     changeRecords: personnelChanges.changeRecords ?? [],
+    shareholderChanges: personnelChanges.shareholderChanges ?? [],
     executives,
     sourceUrl,
     capturedAt,
     missingFields: [],
+    emptyFields: [],
     warnings: Array.from(new Set([...phoneResult.warnings, ...personnelChanges.warnings])),
   };
 
+  if (!email && /邮箱\s*[:：]\s*暂无/.test(pageText)) {
+    capture.emptyFields = [...(capture.emptyFields ?? []), "email"];
+  }
+  if (executives.length === 0 && /高级职员\s*0(?:\D|$)/.test(pageText)) {
+    capture.emptyFields = [...(capture.emptyFields ?? []), "executives"];
+  }
   capture.missingFields = REQUIRED_FIELDS.filter((field) => {
     const value = capture[field];
-    return Array.isArray(value) ? value.length === 0 : !value;
+    const isEmpty = Array.isArray(value) ? value.length === 0 : !value;
+    return isEmpty && !capture.emptyFields?.includes(field);
   });
 
   return capture;
@@ -626,7 +654,36 @@ function cleanupFieldValue(value: string, labels: readonly string[]): string {
 
 function normalizeStatusText(value: string): string {
   const cleaned = cleanupFieldValue(value, riskbirdLabelKeywords.status);
-  return /(在营|存续|正常|开业|迁出|注销|吊销|撤销|经营异常|停业|清算)/.test(cleaned) ? cleaned : "";
+  return /(在营|存续|正常|开业|迁出|注销|吊销|撤销|经营异常|停业|清算|其他)/.test(cleaned) ? cleaned : "";
+}
+
+function collapseRepeatedAddressPrefix(value: string): string {
+  const trimmed = value.trim();
+  const matched = trimmed.match(/^(.{4,40}?)\1/);
+  return matched ? `${matched[1]}${trimmed.slice(matched[0].length)}` : trimmed;
+}
+
+function normalizeWebsiteValue(value: string): string | null {
+  const cleaned = cleanupFieldValue(value, riskbirdLabelKeywords.website).replace(/^官网\s*[:：]\s*/, "").trim();
+  if (!cleaned || /^(暂无|无|-|—|未披露)$/.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
+
+function extractHeaderTagStatusAttention(document: Document): StatusAttention | null {
+  const tags = Array.from(document.querySelectorAll(".info-basic-tags .popover-tag"));
+  for (const tag of tags) {
+    const text = cleanText(tag.textContent);
+    if (!text) {
+      continue;
+    }
+    const matched = findStatusAttentionMatch(text);
+    if (matched) {
+      return { kind: matched[0], date: null, label: matched[1], rawText: text };
+    }
+  }
+  return null;
 }
 
 function extractEmailFromText(text: string): string {
@@ -711,11 +768,22 @@ interface ChangeRow {
 export function extractPersonnelChangesFromDocument(document: Document): PreparedPersonnelChanges {
   const changeTable = findChangeTable(document);
   if (!changeTable) {
-    return { records: [], changeRecords: [], warnings: [] };
+    return {
+      records: [],
+      changeRecords: [],
+      shareholderChanges: [],
+      warnings: [],
+      coverage: buildChangeCoverage(document, [], 0, 0, [], false),
+    };
   }
   const rows = dedupeChangeRows(readChangeRows(changeTable));
   const parsed = parsePersonnelChangeRows(rows);
-  return { ...parsed, changeRecords: buildRetainedChangeRecords(rows) };
+  return {
+    ...parsed,
+    changeRecords: buildRetainedChangeRecords(rows),
+    shareholderChanges: parseShareholderChangeRows(rows),
+    coverage: buildChangeCoverage(document, rows, 1, rows.length > 0 ? 1 : 0, parsed.warnings, true),
+  };
 }
 
 export async function collectRiskbirdPersonnelChanges(
@@ -724,7 +792,13 @@ export async function collectRiskbirdPersonnelChanges(
 ): Promise<PreparedPersonnelChanges> {
   const changeTable = findChangeTable(document);
   if (!changeTable) {
-    return { records: [], changeRecords: [], warnings: [] };
+    return {
+      records: [],
+      changeRecords: [],
+      shareholderChanges: [],
+      warnings: [],
+      coverage: buildChangeCoverage(document, [], 0, 0, [], false),
+    };
   }
 
   const scope: ParentNode = changeTable.table.closest(".xs-data-module-box") ?? document;
@@ -735,8 +809,11 @@ export async function collectRiskbirdPersonnelChanges(
         .filter(Boolean),
     ),
   ).sort((left, right) => Number(left) - Number(right));
+  const totalPages =
+    pages.length > 0 ? Math.max(...pages.map((page) => Number(page)).filter((value) => Number.isFinite(value))) : 1;
   const warnings: string[] = [];
   const collectedRows: ChangeRow[] = [];
+  let visitedPages = 0;
 
   await waitForChangeRows(changeTable, waitMs > 0 ? 1500 : 0);
 
@@ -744,9 +821,24 @@ export async function collectRiskbirdPersonnelChanges(
     await expandFoldedChangeCells(changeTable.table, waitMs);
     const rows = dedupeChangeRows(readChangeRows(changeTable));
     const parsed = parsePersonnelChangeRows(rows);
-    return { ...parsed, changeRecords: buildRetainedChangeRecords(rows) };
+    return {
+      ...parsed,
+      changeRecords: buildRetainedChangeRecords(rows),
+      shareholderChanges: parseShareholderChangeRows(rows),
+      coverage: buildChangeCoverage(
+        document,
+        rows,
+        totalPages,
+        rows.length > 0 ? 1 : 0,
+        [...warnings, ...parsed.warnings],
+        true,
+      ),
+    };
   }
 
+  if (totalPages > pages.length) {
+    warnings.push("变更信息分页列表未展示全部页码，采集可能不完整");
+  }
   const originalPage = getActiveChangePage(scope) ?? pages[0];
   for (const page of pages) {
     if (getActiveChangePage(scope) !== page) {
@@ -768,6 +860,7 @@ export async function collectRiskbirdPersonnelChanges(
     }
     await expandFoldedChangeCells(changeTable.table, waitMs);
     collectedRows.push(...readChangeRows(changeTable));
+    visitedPages += 1;
   }
 
   if (getActiveChangePage(scope) !== originalPage) {
@@ -784,7 +877,74 @@ export async function collectRiskbirdPersonnelChanges(
   return {
     records: parsed.records,
     changeRecords: buildRetainedChangeRecords(rows),
+    shareholderChanges: parseShareholderChangeRows(rows),
     warnings: Array.from(new Set([...warnings, ...parsed.warnings])),
+    coverage: buildChangeCoverage(
+      document,
+      rows,
+      totalPages,
+      visitedPages,
+      [...warnings, ...parsed.warnings],
+      true,
+    ),
+  };
+}
+
+function buildChangeCoverage(
+  document: Document,
+  rows: ChangeRow[],
+  totalPages: number,
+  visitedPages: number,
+  warnings: string[],
+  hasTable: boolean,
+): ModuleCaptureStatus {
+  const menu = readRiskbirdMenuCounts(document).get("变更信息");
+  const expected = menu?.expected ?? null;
+  const rawUnknown = Boolean(menu?.rawCount && menu.rawCount.endsWith("+"));
+  const dates = rows
+    .map((row) => normalizeExtractedDate(row.date))
+    .filter((value): value is string => Boolean(value))
+    .sort();
+  const timeRange = dates.length > 0 ? { start: dates[0], end: dates[dates.length - 1] } : null;
+  const notes: string[] = [];
+  if (rawUnknown) {
+    notes.push("页面显示999+，实际总数未知");
+  }
+  let state: ModuleCaptureStatus["state"];
+  if (menu?.expected === 0 && rows.length === 0) {
+    state = "empty";
+    notes.push("变更信息页面明确显示0条");
+  } else if (warnings.length > 0) {
+    state = rows.length > 0 ? "partial" : "timeout";
+  } else if (!hasTable) {
+    state = expected !== null && expected > 0 ? "unvisited" : "unknown";
+    notes.push(
+      expected !== null && expected > 0
+        ? `变更信息页面显示${menu?.rawCount ?? expected}条，但未取得模块`
+        : "变更信息未找到模块且页面未展示总数，不能确认是0条",
+    );
+  } else if (expected !== null && rows.length < expected) {
+    state = rows.length > 0 ? "partial" : "timeout";
+    notes.push(`页面显示总数${expected}条，已采${rows.length}条`);
+  } else if (visitedPages < totalPages) {
+    state = visitedPages > 0 ? "partial" : "timeout";
+    notes.push(`已访问${visitedPages}/${totalPages}页`);
+  } else if (rows.length > 0) {
+    state = "loaded";
+  } else if (expected === null && hasTable) {
+    state = "empty";
+  } else {
+    state = "unknown";
+  }
+  return {
+    state,
+    expected,
+    collected: rows.length,
+    pages: totalPages > 0 ? totalPages : null,
+    visitedPages,
+    timeRange,
+    retryable: state === "partial" || state === "timeout" || state === "unknown",
+    note: notes.length > 0 ? notes.join("；") : undefined,
   };
 }
 
@@ -923,6 +1083,56 @@ function buildRetainedChangeRecords(rows: ChangeRow[]): ChangeRecord[] {
       before: cleanText(row.before),
       after: cleanText(row.after),
     }));
+}
+
+function parseShareholderChangeRows(rows: ChangeRow[]): ShareholderChangeRecord[] {
+  const records: ShareholderChangeRecord[] = [];
+  for (const row of rows) {
+    const item = cleanText(row.item);
+    if (!/股东|投资方|投资人/.test(item)) {
+      continue;
+    }
+    const date = normalizeExtractedDate(row.date);
+    if (!date) {
+      continue;
+    }
+    const before = cleanText(row.before);
+    const after = cleanText(row.after);
+    const beforeNames = parseShareholderNames(before);
+    const afterNames = parseShareholderNames(after);
+    const beforeKeys = new Set(beforeNames.map(normalizeNameKey));
+    const afterKeys = new Set(afterNames.map(normalizeNameKey));
+    const joined = afterNames.filter((name) => !beforeKeys.has(normalizeNameKey(name)));
+    const left = beforeNames.filter((name) => !afterKeys.has(normalizeNameKey(name)));
+    if (joined.length === 0 && left.length === 0) {
+      continue;
+    }
+    records.push({ date, item, before, after, joined, left });
+  }
+  return records;
+}
+
+function parseShareholderNames(text: string): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const pattern = /(?:投资方|股东名称|股东|投资人)\s*[:：]\s*([^，,；;\s\[\]【】]+)/g;
+  let matched: RegExpExecArray | null;
+  while ((matched = pattern.exec(text)) !== null) {
+    const name = cleanText(matched[1]);
+    const key = normalizeNameKey(name);
+    if (name && key && !seen.has(key)) {
+      seen.add(key);
+      names.push(name);
+    }
+  }
+  if (names.length > 0) {
+    return names;
+  }
+  return parsePersonnelNames(text);
+}
+
+function normalizeNameKey(value: string): string {
+  return value.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
 }
 
 function parsePersonnelChangeRows(rows: ChangeRow[]): { records: PersonnelChangeRecord[]; warnings: string[] } {

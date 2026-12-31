@@ -31,6 +31,10 @@ interface HistoryPerson {
 export function buildRoleIntervals(company: CompanyCapture): RoleInterval[] {
   const current = new Map<RoleCategory, Map<string, CurrentPerson>>();
   const history = new Map<RoleCategory, Map<string, HistoryPerson>>();
+  const terminationDate =
+    company.statusAttention?.kind === "cancellation" && company.statusAttention.date
+      ? company.statusAttention.date
+      : null;
 
   const addCurrent = (category: RoleCategory, rawName: string | null | undefined, roleLabel: string): void => {
     const name = cleanName(rawName);
@@ -93,6 +97,14 @@ export function buildRoleIntervals(company: CompanyCapture): RoleInterval[] {
     }
     for (const name of record.left ?? []) {
       addEvent(record.role, name, record.date, "left");
+    }
+  }
+  for (const record of company.shareholderChanges ?? []) {
+    for (const name of record.joined ?? []) {
+      addEvent("股东", name, record.date, "joined");
+    }
+    for (const name of record.left ?? []) {
+      addEvent("股东", name, record.date, "left");
     }
   }
 
@@ -161,7 +173,9 @@ export function buildRoleIntervals(company: CompanyCapture): RoleInterval[] {
       }
 
       if (currentPerson) {
-        if (active) {
+        if (terminationDate) {
+          pushInterval(openStart, terminationDate);
+        } else if (active) {
           pushInterval(openStart, null);
         } else {
           pushInterval(null, null);

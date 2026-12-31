@@ -1,6 +1,8 @@
 import { appendHistoryRecord } from "./history";
 import { readCaptures, readCurrentComparison, readHistory, writeCaptures, writeCurrentComparison } from "./storage";
 import { compareCompanies } from "../shared/comparator";
+import { getCaptureSource } from "../shared/cicpa";
+import { consolidateCaptures } from "../shared/sourceMerge";
 import type { CompanyCapture, HistoryRecord, SidePanelState } from "../shared/types";
 
 const SOFT_COMPANY_LIMIT = 10;
@@ -8,19 +10,28 @@ const SOFT_LIMIT_WARNING = "已采集企业较多，建议分批比对以便复�
 
 export async function addCapture(capture: CompanyCapture): Promise<SidePanelState> {
   const captures = await readCaptures();
+  const incoming = { ...capture };
   const existingIndex = captures.findIndex(
-    (item) => item.id === capture.id || (Boolean(capture.sourceUrl) && item.sourceUrl === capture.sourceUrl),
+    (item) => {
+      const sameSource = getCaptureSource(item) === getCaptureSource(incoming);
+      return (
+        item.id === incoming.id ||
+        (sameSource && Boolean(incoming.sourceUrl) && item.sourceUrl === incoming.sourceUrl) ||
+        (sameSource &&
+          Boolean(incoming.creditCode && item.creditCode && incoming.creditCode === item.creditCode))
+      );
+    },
   );
   const nextCaptures = [...captures];
 
   if (existingIndex >= 0) {
-    nextCaptures[existingIndex] = capture;
+    nextCaptures[existingIndex] = incoming;
   } else {
-    nextCaptures.push(capture);
+    nextCaptures.push(incoming);
   }
 
   await writeCaptures(nextCaptures);
-  if (nextCaptures.length >= 2) {
+  if (consolidateCaptures(nextCaptures).length >= 2) {
     await generateComparison();
   }
 
@@ -35,7 +46,7 @@ export async function clearCaptures(): Promise<SidePanelState> {
 }
 
 export async function generateComparison(): Promise<{ result: ReturnType<typeof compareCompanies>; record: HistoryRecord }> {
-  const captures = await readCaptures();
+  const captures = consolidateCaptures(await readCaptures());
   const result = compareCompanies(captures);
 
   if (captures.length > SOFT_COMPANY_LIMIT && !result.warnings.includes(SOFT_LIMIT_WARNING)) {

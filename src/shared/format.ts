@@ -80,3 +80,18 @@ export function formatPersonnelChange(record: PersonnelChangeRecord): string {
 export function formatPersonnelChanges(records: PersonnelChangeRecord[] | null | undefined): string {
   return (records ?? []).map(formatPersonnelChange).join("；");
 }
+
+const MISSING_FIELD_LABELS: Record<string, string> = {
+  companyName: "企业名称",
+  status: "登记状态",
+  establishmentDate: "成立日期",
+  legalRepresentative: "法定代表人/经营者",
+  address: "注册地址",
+  phones: "联系电话",
+  email: "电子邮箱",
+  executives: "主要职员",
+};
+
+export function formatFieldLabel(field: string): string {
+  return MISSING_FIELD_LABELS[field] ?? field;
+}

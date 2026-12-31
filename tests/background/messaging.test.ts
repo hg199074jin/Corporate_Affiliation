@@ -63,7 +63,7 @@ describe("background messaging", () => {
     expect(response).toEqual({
       type: "capture.currentPage.result",
       ok: false,
-      error: "当前页面不是风险鸟企业详情页",
+      error: "当前页面不是风鸟企业详情页或中注协企业数据库快照页",
     });
     expect(sendMessage).not.toHaveBeenCalled();
   });

@@ -55,6 +55,9 @@ export interface RiskbirdPagedCollectOptions {
   readyTimeoutMs?: number;
   reloadOnSkeleton?: boolean;
   naturalWaitMs?: number;
+  prefetchReload?: boolean;
+  prefetchWaitMs?: number;
+  shortReadyTimeoutMs?: number;
 }
 
 const DEFAULT_MAX_PAGES = 50;
@@ -201,7 +204,12 @@ export async function collectRiskbirdBusinessInfo(
       view?.scrollTo(0, Math.round(scrollHeight * ratio));
       await sleep(Math.max(120, Math.min(waitMs, 300)));
     }
-    await waitForBusinessReady(document, waitMs > 0 ? Math.max(2500, waitMs * 8) : 0);
+    await waitForBusinessReady(
+      document,
+      options.prefetchReload
+        ? Math.min(800, Math.max(300, waitMs * 2))
+        : Math.max(2500, waitMs * 8),
+    );
   }
   const rendered = businessPageRendered(document);
   if (waitMs > 0 && !rendered) {
@@ -209,8 +217,19 @@ export async function collectRiskbirdBusinessInfo(
   }
   const menuCounts = readRiskbirdMenuCounts(document);
   const maxPages = resolveMaxPages(options);
-  const readyTimeoutMs =
+  let effectiveOptions = options;
+  let readyTimeoutMs =
     waitMs > 0 ? options.readyTimeoutMs ?? Math.max(2000, waitMs * 8) : 0;
+  if (waitMs > 0 && options.prefetchReload) {
+    const triggered = triggerModuleReloads(document, BUSINESS_MODULE_KEYS);
+    await waitForReloadedModules(document, Array.from(triggered), options.prefetchWaitMs ?? 8000, waitMs);
+    effectiveOptions = {
+      ...options,
+      reloadOnSkeleton: false,
+      readyTimeoutMs: options.shortReadyTimeoutMs ?? 1200,
+    };
+    readyTimeoutMs = effectiveOptions.readyTimeoutMs ?? 1200;
+  }
   const results: Partial<Record<RiskbirdPagedModuleKey, { items: unknown[]; status: ModuleCaptureStatus }>> = {};
 
   for (const key of BUSINESS_MODULE_KEYS) {
@@ -239,7 +258,7 @@ export async function collectRiskbirdBusinessInfo(
       label,
       waitMs,
       maxPages,
-      options,
+      effectiveOptions,
     );
     results[key] = collected;
     if (shouldWarnForCoverage(collected.status, key)) {
@@ -290,8 +309,19 @@ export async function collectRiskbirdBasicPagedModules(
   const originalScrollY = view?.scrollY ?? 0;
   const menuCounts = readRiskbirdMenuCounts(document);
   const maxPages = resolveMaxPages(options);
-  const readyTimeoutMs =
+  let effectiveOptions = options;
+  let readyTimeoutMs =
     waitMs > 0 ? options.readyTimeoutMs ?? Math.max(2000, waitMs * 8) : 0;
+  if (waitMs > 0 && options.prefetchReload) {
+    const triggered = triggerModuleReloads(document, BASIC_MODULE_KEYS);
+    await waitForReloadedModules(document, Array.from(triggered), options.prefetchWaitMs ?? 8000, waitMs);
+    effectiveOptions = {
+      ...options,
+      reloadOnSkeleton: false,
+      readyTimeoutMs: options.shortReadyTimeoutMs ?? 1200,
+    };
+    readyTimeoutMs = effectiveOptions.readyTimeoutMs ?? 1200;
+  }
   const results: Partial<Record<RiskbirdPagedModuleKey, { items: unknown[]; status: ModuleCaptureStatus }>> = {};
   const pageRendered = Boolean(document.querySelector("table.xs-descriptions-box")) || menuCounts.size > 0;
 
@@ -321,7 +351,7 @@ export async function collectRiskbirdBasicPagedModules(
       label,
       waitMs,
       maxPages,
-      options,
+      effectiveOptions,
     );
     results[key] = collected;
     if (key !== "executives" && shouldWarnForCoverage(collected.status, key)) {
@@ -332,7 +362,7 @@ export async function collectRiskbirdBasicPagedModules(
   let executiveItems = results.executives?.items as Array<{ name: string; role: string | null }> | undefined;
   const basicExecutiveStatus = results.executives!.status;
   let executiveStatus: ModuleCaptureStatus = basicExecutiveStatus;
-  const listed = await collectRiskbirdListedExecutives(document, waitMs, options);
+  const listed = await collectRiskbirdListedExecutives(document, waitMs, effectiveOptions);
   if (listed) {
     const basicItems = executiveItems ?? [];
     const merged = dedupeBy(
@@ -716,6 +746,47 @@ async function waitForElement(selector: () => Element | null, timeoutMs: number)
       return null;
     }
     await sleep(120);
+  }
+}
+
+function triggerModuleReloads(document: Document, keys: RiskbirdPagedModuleKey[]): Set<RiskbirdPagedModuleKey> {
+  const triggered = new Set<RiskbirdPagedModuleKey>();
+  for (const key of keys) {
+    const box = findModuleContainer(document, key);
+    if (!box || !moduleHasSkeleton(box)) {
+      continue;
+    }
+    const button = findModuleReloadButton(box);
+    if (button) {
+      button.click();
+      triggered.add(key);
+    }
+  }
+  return triggered;
+}
+
+async function waitForReloadedModules(
+  document: Document,
+  keys: RiskbirdPagedModuleKey[],
+  timeoutMs: number,
+  waitMs: number,
+): Promise<void> {
+  if (keys.length === 0 || timeoutMs <= 0) {
+    return;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const allReady = keys.every((key) => {
+      const box = findModuleContainer(document, key);
+      return Boolean(box && !moduleHasSkeleton(box));
+    });
+    if (allReady) {
+      break;
+    }
+    await sleep(120);
+  }
+  if (waitMs > 0) {
+    await sleep(Math.min(120, waitMs));
   }
 }
 

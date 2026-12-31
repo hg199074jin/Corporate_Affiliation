@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import { formatCaptureState, formatModuleLabel } from "./coverage";
 import { getCaptureSource, sourceLabel } from "./cicpa";
 import { formatPersonnelChanges, getEmails } from "./format";
+import { buildPeopleRoster } from "./roster";
 import { RISK_LABELS, STRENGTH_LABELS } from "./labels";
 import type { CompanyCapture, ComparisonResult, EvidenceItem } from "./types";
 
@@ -9,6 +10,7 @@ const SHEET_NAMES = {
   conclusion: "比对结论",
   evidence: "证据明细",
   raw: "原始采集数据",
+  roster: "人员与股东清单",
   pairs: "企业对评分",
   coverage: "规则与覆盖",
 } as const;
@@ -73,10 +75,26 @@ export function buildComparisonWorkbook(result: ComparisonResult): XLSX.WorkBook
     SHEET_NAMES.evidence,
   );
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(buildRawRows(result)), SHEET_NAMES.raw);
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(buildRosterRows(result)), SHEET_NAMES.roster);
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(buildPairRows(result)), SHEET_NAMES.pairs);
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(buildCoverageRows(result)), SHEET_NAMES.coverage);
 
   return workbook;
+}
+
+function buildRosterRows(result: ComparisonResult): Array<Record<string, string>> {
+  return buildPeopleRoster(result.companies).map((row) => ({
+    姓名或名称: row.name,
+    涉及企业: row.companyName,
+    角色或职务: row.roles.join("；"),
+    持股或受益比例: row.ratioText,
+    类型: row.entityType,
+    当前或历史: row.scopeText,
+    跨企业同名: row.crossCompany ? "是" : "",
+    数据来源: row.sourceText,
+    来源栏目: row.sourceSections.join("；"),
+    来源网址: row.sourceUrl,
+  }));
 }
 
 function buildConclusionRows(result: ComparisonResult): Array<Record<string, string | number>> {

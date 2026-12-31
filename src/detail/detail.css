@@ -379,6 +379,26 @@ tr:last-child td {
   line-height: 1.5;
 }
 
+.roster-filter {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 8px 0;
+  padding: 7px 9px;
+  border: 1px solid #cfd8e3;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.roster-table {
+  min-width: 920px;
+}
+
+.roster-table td {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
 .status-attention-list {
   margin-top: 10px;
   border: 1px solid #f6c76f;
@@ -691,6 +711,10 @@ tr:last-child td {
 
   .graph-legend {
     font-size: 8.5pt;
+  }
+
+  .roster-filter {
+    display: none;
   }
 
   .print-footer {

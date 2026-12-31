@@ -893,4 +893,52 @@ describe("Riskbird pagination and capture coverage", () => {
       visitedPages: 1,
     });
   });
+
+  it("prefetches all skeleton module reloads together instead of waiting on modules sequentially", async () => {
+    const dom = new JSDOM(
+      `
+      <div class="info-tabs-menu-column-item">股东信息 1</div>
+      <div class="info-tabs-menu-column-item">分支机构 1</div>
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">股东信息</div>
+        <table><thead><tr><th>序号</th><th>股东名称</th><th>持股比例</th><th>股东性质</th></tr></thead>
+        <tbody><tr><td>1</td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td></tr></tbody></table>
+        <button type="button">重新加载</button>
+      </div>
+      <div class="xs-data-module-box">
+        <div class="xs-data-module-header-title">分支机构</div>
+        <table><thead><tr><th>序号</th><th>分支机构名称</th><th>负责人</th><th>成立日期</th><th>状态</th></tr></thead>
+        <tbody><tr><td>1</td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td><td><div class="xs-skeleton"></div></td></tr></tbody></table>
+        <button type="button">重新加载</button>
+      </div>
+      `,
+      { url: "https://www.riskbird.com/ent/test.html?entid=test" },
+    );
+    const document = dom.window.document;
+    dom.window.scrollTo = (() => undefined) as typeof dom.window.scrollTo;
+    const clickOrder: string[] = [];
+    const buttons = Array.from(document.querySelectorAll("button"));
+    buttons[0].addEventListener("click", () => {
+      clickOrder.push("shareholders");
+      document.querySelectorAll("tbody")[0].innerHTML =
+        '<tr><td>1</td><td>股东甲</td><td>60%</td><td>个人</td></tr>';
+    });
+    buttons[1].addEventListener("click", () => {
+      clickOrder.push("branches");
+      document.querySelectorAll("tbody")[1].innerHTML =
+        '<tr><td>1</td><td>分支甲</td><td>负责人甲</td><td>2020-01-01</td><td>在营</td></tr>';
+    });
+
+    const result = await collectRiskbirdBasicPagedModules(document, 20, {
+      prefetchReload: true,
+      prefetchWaitMs: 500,
+      shortReadyTimeoutMs: 300,
+    });
+
+    expect(clickOrder.sort()).toEqual(["branches", "shareholders"]);
+    expect(result.fields.shareholderDetails).toHaveLength(1);
+    expect(result.fields.branches).toHaveLength(1);
+    expect(result.fields.moduleStatus?.shareholders?.state).toBe("loaded");
+    expect(result.fields.moduleStatus?.branches?.state).toBe("loaded");
+  });
 });

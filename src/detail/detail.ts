@@ -6,6 +6,7 @@ import { escapeHtml, formatDateTime, formatFieldLabel, formatPersonnelChange, fo
 import { buildRelationGraph } from "../shared/graph";
 import { RISK_LABELS, STRENGTH_LABELS } from "../shared/labels";
 import { getCaptureSource, sourceLabel } from "../shared/cicpa";
+import { buildPeopleRoster, rosterSearchText } from "../shared/roster";
 import { evidenceAppliesToPair, isAuxiliaryFactKind, scoreEvidenceFacts } from "../shared/scoring";
 import type {
   ComparisonResult,
@@ -33,6 +34,8 @@ interface DetailElements {
   warnings: HTMLElement;
   pairSummary: HTMLElement;
   companyList: HTMLElement;
+  rosterTable: HTMLElement;
+  rosterFilter: HTMLInputElement;
   evidenceTable: HTMLElement;
   rawTable: HTMLElement;
   relationGraph: HTMLElement;
@@ -54,6 +57,8 @@ const elements: DetailElements = {
   warnings: getElement<HTMLElement>("warnings"),
   pairSummary: getElement<HTMLElement>("pair-summary"),
   companyList: getElement<HTMLElement>("company-list"),
+  rosterTable: getElement<HTMLElement>("roster-table"),
+  rosterFilter: getElement<HTMLInputElement>("roster-filter"),
   evidenceTable: getElement<HTMLElement>("evidence-table"),
   rawTable: getElement<HTMLElement>("raw-table"),
   relationGraph: getElement<HTMLElement>("relation-graph"),
@@ -64,6 +69,12 @@ let currentRecord: HistoryRecord | null = null;
 elements.backButton.addEventListener("click", closeDetailPage);
 elements.copyButton.addEventListener("click", copyConclusion);
 elements.exportButton.addEventListener("click", exportExcel);
+elements.rosterFilter.addEventListener("input", () => {
+  const query = elements.rosterFilter.value.trim().toLowerCase();
+  for (const row of Array.from(elements.rosterTable.querySelectorAll<HTMLTableRowElement>("tr[data-roster-search]"))) {
+    row.hidden = Boolean(query) && !(row.dataset.rosterSearch ?? "").includes(query);
+  }
+});
 
 interface PrintStateWindow extends Window {
   __corporateAffiliationPrintState?: Map<HTMLDetailsElement, boolean>;
@@ -135,10 +146,34 @@ function renderRecord(record: HistoryRecord): void {
   elements.exportButton.disabled = false;
 
   elements.companyList.innerHTML = result.companies.map(renderCompanyCard).join("");
+  elements.rosterFilter.value = "";
+  elements.rosterTable.innerHTML = renderPeopleRoster(result.companies);
   elements.evidenceTable.innerHTML = renderEvidenceTable(result.evidence);
   bindEvidenceReviewButtons();
   elements.rawTable.innerHTML = renderRawTable(result.companies);
   renderRelationGraph(result);
+}
+
+function renderPeopleRoster(companies: CompanyCapture[]): string {
+  const rows = buildPeopleRoster(companies);
+  if (rows.length === 0) {
+    return '<tr><td colspan="8" class="empty-cell">暂无可列出的人员、股东或高管</td></tr>';
+  }
+  return rows
+    .map((row) => {
+      const search = rosterSearchText(row).replace(/"/g, "&quot;");
+      return `<tr data-roster-search="${escapeHtml(search)}">
+        <td><strong>${escapeHtml(row.name)}</strong></td>
+        <td>${escapeHtml(row.companyName)}</td>
+        <td>${escapeHtml(row.roles.join("；"))}</td>
+        <td>${escapeHtml(row.ratioText || "-")}</td>
+        <td>${escapeHtml(row.entityType)}</td>
+        <td>${escapeHtml(row.scopeText)}</td>
+        <td>${escapeHtml(row.sourceText)}</td>
+        <td>${row.crossCompany ? '<span class="chip chip-warning">跨企业同名/同主体，核对纸质资料</span>' : "—"}</td>
+      </tr>`;
+    })
+    .join("");
 }
 
 function bindEvidenceReviewButtons(): void {

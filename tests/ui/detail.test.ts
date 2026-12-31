@@ -157,6 +157,9 @@ describe("detail page", () => {
     expect(document.querySelector(".evidence-card")?.textContent).toContain("规则：");
     expect(document.querySelectorAll(".raw-fields")).toHaveLength(3);
     expect(document.querySelectorAll(".warning-details")).toHaveLength(1);
+    expect(document.querySelectorAll("#roster-table tr").length).toBeGreaterThan(0);
+    expect(document.querySelector("#roster-table")?.textContent).toContain("法定代表人");
+    expect(document.getElementById("roster-filter")).toBeTruthy();
   });
 
   it("expands folded details for print and shows neutral status-attention and missing-purchase-date wording", async () => {

@@ -54,6 +54,29 @@
         </section>
 
         <section class="section-block">
+          <h2>股东、高管及其他人员清单</h2>
+          <p class="meta">用于与纸质询价单、授权书、经办人等信息人工核对；同名不等于同一人，当前/历史及来源见各行。</p>
+          <input id="roster-filter" class="roster-filter" type="search" placeholder="筛选姓名、企业、角色或“跨企业同名”" />
+          <div class="table-wrap">
+            <table class="roster-table">
+              <thead>
+                <tr>
+                  <th>姓名/名称</th>
+                  <th>涉及企业</th>
+                  <th>角色/职务</th>
+                  <th>比例</th>
+                  <th>类型</th>
+                  <th>当前/历史</th>
+                  <th>数据来源</th>
+                  <th>核对标记</th>
+                </tr>
+              </thead>
+              <tbody id="roster-table"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section-block">
           <h2>完整证据明细</h2>
           <div id="evidence-table" class="evidence-list"></div>
         </section>

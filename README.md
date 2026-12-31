@@ -1,6 +1,6 @@
 # 企业关联比对 Chrome 插件
 
-![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-185%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-2.0.13-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
+![Chrome](https://img.shields.io/badge/Chrome-120%2B-4285F4?logo=google-chrome&logoColor=white) ![Manifest](https://img.shields.io/badge/Manifest-V3-4285F4?logo=googlechrome&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white) ![Tests](https://img.shields.io/badge/tests-187%20passing-brightgreen) ![Version](https://img.shields.io/badge/version-2.0.13-orange) ![License](https://img.shields.io/badge/license-TBD-lightgrey)
 
 内部审计人员的 Chrome 浏览器扩展。手动在「风鸟 Riskbird」企业详情页或「中注协企业数据库」企业快照页采集多家单位的信息，自动比对法人、联系电话、邮箱、注册地址、主要人员和企业状态，输出风险等级、命中证据、可直接复制的审计结论，以及多表结构 Excel 底稿。
 
@@ -17,6 +17,7 @@
 - 分页采集与覆盖状态：基本信息、上市信息企业高管、经营信息等核心列表按模块真实分页逐页采集并恢复原页，记录页面显示总数、已采条数、总页数与已访问页数、时间范围；骨架屏超时、权限限制、未访问、真实零条、部分采集分别记录并在界面/Excel提示，不把未取得写成空
 - 比对规则：法人/电话全等/邮箱全等/人员交叉/历史同期任职（确定重叠）为强命中；电话尾号/企业自有邮箱域名/地址 token 共现/历史任职待核实为疑似命中（QQ、163、Gmail 等公共邮箱域不参与域名命中）；注销、吊销、撤销、迁出、经营异常为高关注项
 - 历史同期任职：从「变更信息」还原每人在法定代表人、财务负责人、主要人员岗位上的任职区间；同一人两家企业区间确定重叠提示「历史同期任职」，任一侧起始日期未公示仅可能重叠提示「历史任职待核实」；以公示变更日期为界，历史「主要人员」不区分董事/监事/经理具体职务
+- 股东/高管人员清单：明细页新增可筛选的“股东、高管及其他人员清单”，列示法人、股东、主要人员、实际控制人、受益所有人/股东、合伙人、分支负责人及历史人员，标注持股比例、当前/历史、来源和“跨企业同名/同主体”以便和纸质询价单核对；Excel 同步增加“人员与股东清单”工作表。
 - 风险等级：高/中/低/无；按独立企业对分别评估后取最高等级，同一姓名多角色、同一联系方式多来源及同一有向持股边去重，当前/历史/跨字段地址按规范化地址事实去重；弱字段/公共服务线索不自动升级，派生辅助线索只提示不单独计分；企业状态高关注单独提示，不参与关联风险升级
 - 复制结论：可直接粘贴到审计底稿
 - 导出 Excel：包含"比对结论""证据明细""原始采集数据"三张工作表
@@ -58,7 +59,7 @@ npm install
 | --- | --- |
 | `npm run dev` | 持续监听构建到 `dist/` |
 | `npm run build` | 一次性生产构建 |
-| `npm test` | 运行 Vitest 单元测试（185 个用例）|
+| `npm test` | 运行 Vitest 单元测试（187 个用例）|
 | `npm run typecheck` | TypeScript 严格类型检查 |
 
 ## 开发提示

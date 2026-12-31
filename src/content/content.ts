@@ -144,7 +144,7 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     }
 
     activateRiskbirdBasicTab(document)
-      .then(() => prepareRiskbirdDynamicSections(document))
+      .then(() => prepareRiskbirdDynamicSections(document, 120, 1500))
       .then(() => expandRiskbirdPhoneMenus(document))
       .then(() => collectRiskbirdPersonnelChanges(document))
       .then(async (personnelChanges) => {
@@ -153,8 +153,9 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
           capture.moduleStatus = { ...(capture.moduleStatus ?? {}), changeRecords: personnelChanges.coverage };
         }
         const captureOptions = {
-          reloadOnSkeleton: true,
-          readyTimeoutMs: 18000,
+          prefetchReload: true,
+          prefetchWaitMs: 8000,
+          shortReadyTimeoutMs: 1200,
         };
         const basic = await collectRiskbirdBasicPagedModules(document, 300, captureOptions);
         applyCaptureFields(capture, basic.fields);
